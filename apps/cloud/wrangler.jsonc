@@ -58,6 +58,6 @@
   // ],
   "vars": {
     "ENVIRONMENT": "development",
-    "CF_AI_GATEWAY_ID": "agent-mesh-gateway"
+    "CF_AI_GATEWAY_ID": "mandate"
   }
 }

@@ -21,9 +21,10 @@ export interface Env {
   WORKOS_API_KEY?: string;
   WORKOS_CLIENT_ID?: string;
 
-  // Cloudflare AI Gateway -> AWS Bedrock / GCP Vertex
+  // Cloudflare AI Gateway ("mandate" — authenticated, mandatory for cloud inference)
   CF_ACCOUNT_ID?: string;
-  CF_AI_GATEWAY_ID?: string;
+  CF_AI_GATEWAY_ID: string;
+  CF_AIG_TOKEN?: string;
   ANTHROPIC_API_KEY?: string;
 
   // Composio (External SaaS Tools + Triggers)
