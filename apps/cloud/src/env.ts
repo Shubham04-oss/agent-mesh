@@ -1,0 +1,41 @@
+import type { AgentActorDO } from "./durable-objects/agent-actor.js";
+import type { RoutineWorkflowParams } from "./workflows/agent-routine.js";
+
+export interface TriggerQueueMessage {
+  source: "composio" | "routine" | "aws_eventbridge" | "manual";
+  organizationId: string;
+  targetAgentId: string;
+  eventType: string;
+  payload: Record<string, unknown>;
+  receivedAt: number;
+}
+
+export interface Env {
+  ENVIRONMENT: string;
+  DATABASE_URL?: string;
+  HYPERDRIVE?: Hyperdrive;
+
+  // Better Auth + optional Enterprise WorkOS
+  BETTER_AUTH_SECRET: string;
+  BETTER_AUTH_URL: string;
+  WORKOS_API_KEY?: string;
+  WORKOS_CLIENT_ID?: string;
+
+  // Cloudflare AI Gateway -> AWS Bedrock / GCP Vertex
+  CF_ACCOUNT_ID?: string;
+  CF_AI_GATEWAY_ID?: string;
+  ANTHROPIC_API_KEY?: string;
+
+  // Composio (External SaaS Tools + Triggers)
+  COMPOSIO_API_KEY?: string;
+  COMPOSIO_WEBHOOK_SECRET?: string;
+
+  // Local daemon dev token fallback
+  DAEMON_DEVICE_TOKEN?: string;
+
+  // Cloudflare Native Primitives
+  AGENT_ACTOR: DurableObjectNamespace<AgentActorDO>;
+  AGENT_ROUTINE_WORKFLOW: Workflow<RoutineWorkflowParams>;
+  TRIGGERS_QUEUE: Queue<TriggerQueueMessage>;
+  AGENT_STORAGE: R2Bucket;
+}

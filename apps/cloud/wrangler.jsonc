@@ -1,0 +1,63 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agent-mesh-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "AGENT_ACTOR",
+        "class_name": "AgentActorDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["AgentActorDO"]
+    }
+  ],
+  "workflows": [
+    {
+      "name": "agent-routine-workflow",
+      "binding": "AGENT_ROUTINE_WORKFLOW",
+      "class_name": "AgentRoutineWorkflow"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "queue": "agent-mesh-triggers",
+        "binding": "TRIGGERS_QUEUE"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "agent-mesh-triggers",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5
+      }
+    ]
+  },
+  "r2_buckets": [
+    {
+      "binding": "AGENT_STORAGE",
+      "bucket_name": "agent-mesh-homes"
+    }
+  ],
+  // Uncomment once your AWS RDS/Aurora Postgres Hyperdrive ID is provisioned:
+  // "hyperdrive": [
+  //   {
+  //     "binding": "HYPERDRIVE",
+  //     "id": "REPLACE_WITH_HYPERDRIVE_ID"
+  //   }
+  // ],
+  "vars": {
+    "ENVIRONMENT": "development",
+    "CF_AI_GATEWAY_ID": "agent-mesh-gateway"
+  }
+}

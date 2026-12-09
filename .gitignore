@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.wrangler/
+.env
+.env.local
+.dev.vars
+*.log
+.DS_Store
+coverage/
+.agent-mesh/

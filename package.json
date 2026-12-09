@@ -1,0 +1,26 @@
+{
+  "name": "agent-mesh",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.18.1",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:cloud": "pnpm --filter @agent-mesh/cloud dev",
+    "dev:daemon": "pnpm --filter @agent-mesh/daemon dev",
+    "dev:web": "pnpm --filter @agent-mesh/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm --filter @agent-mesh/db generate",
+    "db:push": "pnpm --filter @agent-mesh/db push"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

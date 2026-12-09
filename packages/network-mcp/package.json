@@ -1,0 +1,18 @@
+{
+  "name": "@agent-mesh/network-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"network-mcp smoke ready\""
+  },
+  "dependencies": {
+    "@agent-mesh/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.11.0",
+    "zod": "^3.24.4"
+  }
+}

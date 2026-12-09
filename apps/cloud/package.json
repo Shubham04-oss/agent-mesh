@@ -1,0 +1,25 @@
+{
+  "name": "@agent-mesh/cloud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@agent-mesh/db": "workspace:*",
+    "@agent-mesh/shared": "workspace:*",
+    "@ai-sdk/anthropic": "^1.2.12",
+    "@mastra/core": "^0.9.4",
+    "better-auth": "^1.2.7",
+    "drizzle-orm": "^0.41.0",
+    "hono": "^4.7.7",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250426.0"
+  }
+}
