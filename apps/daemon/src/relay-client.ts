@@ -19,6 +19,9 @@ export class CloudRelayClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connected = false;
+  /** taskId -> last result frame (null while running). Dedupes at-least-once redelivery. */
+  private readonly seenTasks = new Map<string, MeshFrame | null>();
+  private readonly runningTasks = new Map<string, string>(); // taskId -> agentId
 
   constructor(
     private readonly config: DaemonConfig,
@@ -42,6 +45,12 @@ export class CloudRelayClient {
     this.ws?.close();
     this.ws = null;
     this.connected = false;
+  }
+
+  /** The task this agent is running, if exactly one; used to stamp parentTaskId on peer asks. */
+  currentTaskFor(agentId: string): string | undefined {
+    const ids = [...this.runningTasks].filter(([, a]) => a === agentId).map(([id]) => id);
+    return ids.length === 1 ? ids[0] : undefined;
   }
 
   sendFrame(frame: MeshFrame): boolean {
@@ -106,7 +115,25 @@ export class CloudRelayClient {
     }
 
     if (frame.type === "task.dispatch") {
-      await this.executeTask(frame);
+      if (this.seenTasks.has(frame.taskId)) {
+        // Redelivered: re-send the result if done (the first one may have been lost), else ignore.
+        const result = this.seenTasks.get(frame.taskId);
+        if (result) this.sendFrame(result);
+        return;
+      }
+      this.rememberTask(frame.taskId, null);
+      await this.executeTask(frame).catch((err) => {
+        this.seenTasks.delete(frame.taskId); // failed before producing a result; allow a retry
+        throw err;
+      });
+    }
+  }
+
+  private rememberTask(taskId: string, result: MeshFrame | null): void {
+    this.seenTasks.set(taskId, result);
+    // Map iterates in insertion order, so the first key is the oldest.
+    if (this.seenTasks.size > 1000) {
+      this.seenTasks.delete(this.seenTasks.keys().next().value!);
     }
   }
 
@@ -120,6 +147,7 @@ export class CloudRelayClient {
     const providerKind = task.provider === "mastra" ? "claude" : task.provider;
     const adapter = getProviderAdapter(providerKind);
     const sessionToken = this.proxy.issueSessionToken(task.agentId);
+    this.runningTasks.set(task.taskId, task.agentId);
 
     try {
       const cmd = adapter.buildCommand({
@@ -127,6 +155,8 @@ export class CloudRelayClient {
         prompt: task.prompt,
         model: task.model,
         mcpConfigPath: path.join(homeDir, AGENT_HOME_PATHS.mcpConfigFile),
+        // The cloud only accepts peer asks that name a task it dispatched to this agent.
+        extraEnv: { AGENT_MESH_CURRENT_TASK_ID: task.taskId },
         supervised: this.driver.name === "local-dev",
         proxy: {
           proxyBaseUrl: `http://127.0.0.1:${this.config.proxyPort}`,
@@ -143,7 +173,7 @@ export class CloudRelayClient {
         timeoutMs: 10 * 60 * 1000,
       });
 
-      this.sendFrame({
+      this.sendResult({
         type: "task.result",
         taskId: task.taskId,
         threadId: task.threadId,
@@ -154,7 +184,7 @@ export class CloudRelayClient {
         timestamp: Date.now(),
       });
     } catch (err) {
-      this.sendFrame({
+      this.sendResult({
         type: "task.result",
         taskId: task.taskId,
         threadId: task.threadId,
@@ -165,7 +195,13 @@ export class CloudRelayClient {
         timestamp: Date.now(),
       });
     } finally {
+      this.runningTasks.delete(task.taskId);
       this.proxy.revokeSessionToken(sessionToken);
     }
+  }
+
+  private sendResult(frame: MeshFrame & { type: "task.result" }): void {
+    this.rememberTask(frame.taskId, frame);
+    this.sendFrame(frame);
   }
 }

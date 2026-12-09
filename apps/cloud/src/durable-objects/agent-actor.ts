@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { createDb } from "@agent-mesh/db";
 import {
-  MAX_DELEGATION_HOP_DEPTH,
   MeshFrameSchema,
   type ChatMessageRecord,
   type MeshFrame,
@@ -8,6 +8,9 @@ import {
   type TaskDispatchFrame,
 } from "@agent-mesh/shared";
 import type { Env } from "../env.js";
+import { decideNextHop } from "./delegation.js";
+
+const HEARTBEAT_INTERVAL_MS = 30_000;
 
 type QueuedTaskRow = {
   task_id: string;
@@ -39,6 +42,13 @@ type ChatMessageRow = {
 
 type TaskThreadLookupRow = {
   thread_id: string;
+};
+
+type TaskRecordRow = {
+  agent_id: string | null;
+  from_agent_id: string | null;
+  hop_depth: number | null;
+  root_task_id: string | null;
 };
 
 /**
@@ -102,7 +112,29 @@ export class AgentActorDO extends DurableObject<Env> {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS seen_idempotency_keys (
+        idempotency_key TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
     `);
+    // Idempotent migration: delegation provenance for tasks dispatched to this agent.
+    const existing = new Set(
+      this.sql
+        .exec<{ name: string }>("PRAGMA table_info(task_threads)")
+        .toArray()
+        .map((c) => c.name),
+    );
+    for (const [col, type] of [
+      ["agent_id", "TEXT"],
+      ["from_agent_id", "TEXT"],
+      ["hop_depth", "INTEGER"],
+      ["root_task_id", "TEXT"],
+    ] as const) {
+      if (!existing.has(col)) {
+        this.sql.exec(`ALTER TABLE task_threads ADD COLUMN ${col} ${type}`);
+      }
+    }
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -115,8 +147,9 @@ export class AgentActorDO extends DurableObject<Env> {
 
       this.ctx.acceptWebSocket(server, [role]);
 
-      if (role === "daemon") {
-        this.flushOfflineInbox(server);
+      // Inbox is flushed on daemon.hello only, to avoid double-sending on one connection.
+      if (role === "daemon" && (await this.ctx.storage.getAlarm()) === null) {
+        await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_INTERVAL_MS);
       }
 
       return new Response(null, { status: 101, webSocket: client });
@@ -193,13 +226,32 @@ export class AgentActorDO extends DurableObject<Env> {
    */
   async dispatchTask(
     frame: TaskDispatchFrame,
-  ): Promise<{ delivered: boolean; queued: boolean }> {
+  ): Promise<{ delivered: boolean; queued: boolean; duplicate?: boolean }> {
     const now = Date.now();
+    if (frame.idempotencyKey) {
+      const seen = this.sql
+        .exec("SELECT 1 FROM seen_idempotency_keys WHERE idempotency_key = ?", frame.idempotencyKey)
+        .toArray();
+      if (seen.length > 0) {
+        return { delivered: false, queued: false, duplicate: true };
+      }
+      // TODO: keys are kept forever; add TTL pruning if DO storage grows.
+      this.sql.exec(
+        "INSERT INTO seen_idempotency_keys (idempotency_key, task_id, created_at) VALUES (?, ?, ?)",
+        frame.idempotencyKey,
+        frame.taskId,
+        now,
+      );
+    }
     this.upsertSession(frame.threadId, frame.provider, frame.model ?? null, null, now);
     this.sql.exec(
-      "INSERT OR REPLACE INTO task_threads (task_id, thread_id) VALUES (?, ?)",
+      "INSERT OR REPLACE INTO task_threads (task_id, thread_id, agent_id, from_agent_id, hop_depth, root_task_id) VALUES (?, ?, ?, ?, ?, ?)",
       frame.taskId,
       frame.threadId,
+      frame.agentId,
+      frame.fromAgentId ?? null,
+      frame.hopDepth ?? 0,
+      frame.rootTaskId ?? frame.taskId,
     );
     this.appendMessage({
       id: `msg_${crypto.randomUUID()}`,
@@ -216,6 +268,14 @@ export class AgentActorDO extends DurableObject<Env> {
     const daemons = this.ctx.getWebSockets("daemon");
     const serialized = JSON.stringify(frame);
 
+    // Inbox row stays until the daemon streams/returns for this task (at-least-once delivery).
+    this.sql.exec(
+      "INSERT OR REPLACE INTO offline_inbox (task_id, payload, created_at) VALUES (?, ?, ?)",
+      frame.taskId,
+      serialized,
+      now,
+    );
+
     if (daemons.length > 0) {
       for (const ws of daemons) {
         ws.send(serialized);
@@ -224,12 +284,6 @@ export class AgentActorDO extends DurableObject<Env> {
       return { delivered: true, queued: false };
     }
 
-    this.sql.exec(
-      "INSERT OR REPLACE INTO offline_inbox (task_id, payload, created_at) VALUES (?, ?, ?)",
-      frame.taskId,
-      serialized,
-      now,
-    );
     return { delivered: false, queued: true };
   }
 
@@ -244,6 +298,9 @@ export class AgentActorDO extends DurableObject<Env> {
 
     for (const ws of daemons) {
       ws.send(serialized);
+    }
+    if (daemons.length > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_INTERVAL_MS);
     }
   }
 
@@ -264,6 +321,12 @@ export class AgentActorDO extends DurableObject<Env> {
       return;
     }
 
+    // UI sockets may only heartbeat; every other frame type speaks for the agent's daemon.
+    if (frame.type !== "heartbeat.ping" && !this.ctx.getTags(ws).includes("daemon")) {
+      ws.send(JSON.stringify({ type: "error", message: "Frame not allowed for this connection" }));
+      return;
+    }
+
     switch (frame.type) {
       case "daemon.hello":
         this.sql.exec(
@@ -278,6 +341,7 @@ export class AgentActorDO extends DurableObject<Env> {
         break;
 
       case "task.stream": {
+        // Inbox row stays until task.result so a daemon crash mid-stream still gets redelivery.
         const threadId = frame.threadId ?? this.lookupThreadForTask(frame.taskId);
         if (threadId) {
           if (frame.providerSessionId) {
@@ -300,6 +364,7 @@ export class AgentActorDO extends DurableObject<Env> {
       }
 
       case "task.result": {
+        this.sql.exec("DELETE FROM offline_inbox WHERE task_id = ?", frame.taskId);
         const threadId = frame.threadId ?? this.lookupThreadForTask(frame.taskId);
         if (threadId) {
           if (frame.providerSessionId) {
@@ -330,9 +395,22 @@ export class AgentActorDO extends DurableObject<Env> {
         break;
 
       case "peer.reply": {
-        const requesterId = this.env.AGENT_ACTOR.idFromName(frame.toAgentId);
-        const requesterStub = this.env.AGENT_ACTOR.get(requesterId);
-        await requesterStub.deliverPeerReply(frame);
+        // Only answer peer tasks this DO actually received; route to the stored asker.
+        const taskId = `peer_${frame.correlationId}`;
+        const task = this.lookupTask(taskId);
+        if (!task?.from_agent_id || !task.agent_id) {
+          ws.send(JSON.stringify({ type: "error", message: "Unknown peer correlationId" }));
+          break;
+        }
+        this.sql.exec("DELETE FROM offline_inbox WHERE task_id = ?", taskId);
+        const requesterStub = this.env.AGENT_ACTOR.get(
+          this.env.AGENT_ACTOR.idFromName(task.from_agent_id),
+        );
+        await requesterStub.deliverPeerReply({
+          ...frame,
+          fromAgentId: task.agent_id,
+          toAgentId: task.from_agent_id,
+        });
         break;
       }
 
@@ -344,15 +422,27 @@ export class AgentActorDO extends DurableObject<Env> {
   async deliverPeerReply(
     frame: Extract<MeshFrame, { type: "peer.reply" }>,
   ): Promise<void> {
-    const now = Date.now();
+    const pending = this.sql
+      .exec(
+        "SELECT 1 FROM pending_peer_calls WHERE correlation_id = ? AND status = 'pending' AND to_agent_id = ?",
+        frame.correlationId,
+        frame.fromAgentId,
+      )
+      .toArray();
+    if (pending.length === 0) return;
+
     this.sql.exec(
       "UPDATE pending_peer_calls SET status = ?, answer = ?, resolved_at = ? WHERE correlation_id = ?",
       frame.status,
       frame.answer,
-      now,
+      Date.now(),
       frame.correlationId,
     );
+    this.emitPeerReply(frame);
+  }
 
+  /** Sends a peer.reply to this agent's own daemons and UIs (no validation; internal use). */
+  private emitPeerReply(frame: Extract<MeshFrame, { type: "peer.reply" }>): void {
     const serialized = JSON.stringify(frame);
     for (const ws of this.ctx.getWebSockets("daemon")) {
       ws.send(serialized);
@@ -397,16 +487,35 @@ export class AgentActorDO extends DurableObject<Env> {
   }
 
   private async forwardPeerAsk(frame: PeerAskFrame): Promise<void> {
-    const nextHopDepth = frame.hopDepth + 1;
-    if (nextHopDepth > MAX_DELEGATION_HOP_DEPTH) {
-      await this.deliverPeerReply({
+    // Provenance comes from storage, never from the daemon-supplied frame.
+    const parent = frame.parentTaskId ? this.lookupTask(frame.parentTaskId) : null;
+    const askerId = parent?.agent_id ?? frame.fromAgentId;
+    const deny = (answer: string) =>
+      this.emitPeerReply({
         type: "peer.reply",
         correlationId: frame.correlationId,
         fromAgentId: frame.toAgentId,
-        toAgentId: frame.fromAgentId,
-        answer: `Delegation blocked: max hop depth (${MAX_DELEGATION_HOP_DEPTH}) exceeded.`,
+        toAgentId: askerId,
+        answer,
         status: "denied",
       });
+
+    const hop = decideNextHop(
+      parent && parent.agent_id
+        ? {
+            hopDepth: parent.hop_depth ?? 0,
+            rootTaskId: parent.root_task_id ?? frame.parentTaskId!,
+          }
+        : null,
+    );
+    if (!hop.ok) {
+      deny(hop.reason);
+      return;
+    }
+
+    const memoryBoundary = await this.findAskGrant(askerId, frame.toAgentId);
+    if (!memoryBoundary) {
+      deny(`Delegation blocked: no agent grant allows ${askerId} to ask ${frame.toAgentId}.`);
       return;
     }
 
@@ -414,7 +523,7 @@ export class AgentActorDO extends DurableObject<Env> {
     this.sql.exec(
       "INSERT OR REPLACE INTO pending_peer_calls (correlation_id, from_agent_id, to_agent_id, question, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
       frame.correlationId,
-      frame.fromAgentId,
+      askerId,
       frame.toAgentId,
       frame.question,
       now,
@@ -428,22 +537,50 @@ export class AgentActorDO extends DurableObject<Env> {
       taskId: `peer_${frame.correlationId}`,
       threadId: `peer_thread_${frame.correlationId}`,
       agentId: frame.toAgentId,
-      fromAgentId: frame.fromAgentId,
+      fromAgentId: askerId,
       parentTaskId: frame.parentTaskId,
-      rootTaskId: frame.rootTaskId ?? frame.parentTaskId ?? `peer_${frame.correlationId}`,
-      hopDepth: nextHopDepth,
+      rootTaskId: hop.rootTaskId,
+      hopDepth: hop.hopDepth,
       idempotencyKey: `peer_${frame.correlationId}`,
       prompt: [
-        `[Delegated question from teammate agent ${frame.fromAgentId}]`,
+        `[Delegated question from teammate agent ${askerId}]`,
+        `Memory boundary: ${memoryBoundary} (none = share no memory/history; work_only = share only work context; team_shared = team-shared memory allowed).`,
         frame.question,
         frame.context ? `\nContext:\n${frame.context}` : "",
         `\nReply using reply_to_task with correlationId=${frame.correlationId}.`,
       ].join("\n"),
       provider: "claude",
-      metadata: { correlationId: frame.correlationId },
+      metadata: { correlationId: frame.correlationId, memoryBoundary },
     };
 
     await targetStub.dispatchTask(taskFrame);
+  }
+
+  /** Returns the grant's memory boundary if `askerId` may ask `targetId`; null otherwise (fail closed). */
+  private async findAskGrant(askerId: string, targetId: string): Promise<string | null> {
+    const connectionString = this.env.HYPERDRIVE?.connectionString ?? this.env.DATABASE_URL;
+    if (!connectionString) return null;
+    const db = createDb(connectionString);
+    try {
+      // TODO: only direct agent->agent grants; team/user-subject grants are not resolved here.
+      // Relational API keeps operators on @agent-mesh/db's drizzle instance (cloud resolves a different copy).
+      const rows = await db.query.agentGrants.findMany({
+        columns: { scopes: true, memoryBoundary: true },
+        where: (g, { and, eq }) =>
+          and(
+            eq(g.subjectType, "agent"),
+            eq(g.subjectId, askerId),
+            eq(g.targetType, "agent"),
+            eq(g.targetId, targetId),
+          ),
+      });
+      return rows.find((r) => r.scopes.includes("ask"))?.memoryBoundary ?? null;
+    } catch (err) {
+      console.error("agent_grants lookup failed", err);
+      return null;
+    } finally {
+      await db.$client.end();
+    }
   }
 
   private upsertSession(
@@ -504,6 +641,17 @@ export class AgentActorDO extends DurableObject<Env> {
     );
   }
 
+  private lookupTask(taskId: string): TaskRecordRow | null {
+    return (
+      this.sql
+        .exec<TaskRecordRow>(
+          "SELECT agent_id, from_agent_id, hop_depth, root_task_id FROM task_threads WHERE task_id = ?",
+          taskId,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
   private lookupThreadForTask(taskId: string): string | null {
     const rows = this.sql
       .exec<TaskThreadLookupRow>(
@@ -523,7 +671,6 @@ export class AgentActorDO extends DurableObject<Env> {
 
     for (const row of rows) {
       daemonSocket.send(row.payload);
-      this.sql.exec("DELETE FROM offline_inbox WHERE task_id = ?", row.task_id);
     }
   }
 

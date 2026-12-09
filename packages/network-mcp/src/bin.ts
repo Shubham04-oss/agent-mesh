@@ -6,7 +6,11 @@ async function main() {
   const daemonBaseUrl =
     process.env.AGENT_MESH_DAEMON_URL ?? "http://127.0.0.1:4789";
 
-  const server = createNetworkMcpServer({ agentId, daemonBaseUrl });
+  const server = createNetworkMcpServer({
+    agentId,
+    daemonBaseUrl,
+    currentTaskId: process.env.AGENT_MESH_CURRENT_TASK_ID,
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

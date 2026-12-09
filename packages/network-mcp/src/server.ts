@@ -4,6 +4,8 @@ import { z } from "zod";
 export interface NetworkBridgeOptions {
   agentId: string;
   daemonBaseUrl: string;
+  /** Task the calling CLI is running (AGENT_MESH_CURRENT_TASK_ID); peer asks are rejected without it. */
+  currentTaskId?: string;
 }
 
 async function postBridge(
@@ -49,6 +51,7 @@ export function createNetworkMcpServer(options: NetworkBridgeOptions): McpServer
         "/internal/network/ask-peer",
         {
           fromAgentId: options.agentId,
+          parentTaskId: options.currentTaskId,
           toAgentId,
           question,
           context,

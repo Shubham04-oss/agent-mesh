@@ -8,6 +8,12 @@ export interface HostUpstreamCredentials {
   geminiApiKey?: string;
 }
 
+export const DEFAULT_UPSTREAM_ORIGINS = {
+  anthropic: "https://api.anthropic.com",
+  openai: "https://api.openai.com",
+  gemini: "https://generativelanguage.googleapis.com",
+};
+
 /**
  * Host-side BYOS LLM Reverse Proxy.
  * Inside the per-agent microVM, BYOS CLIs (`claude`, `codex`, `gemini`) receive ONLY
@@ -28,7 +34,10 @@ export class ByosCredentialProxy {
     this.activeSessions.delete(token);
   }
 
-  createApp(getCredentials: () => HostUpstreamCredentials): Hono {
+  createApp(
+    getCredentials: () => HostUpstreamCredentials,
+    upstreams: Record<keyof typeof DEFAULT_UPSTREAM_ORIGINS, string> = DEFAULT_UPSTREAM_ORIGINS,
+  ): Hono {
     const app = new Hono();
 
     app.get("/health", (c) =>
@@ -69,16 +78,23 @@ export class ByosCredentialProxy {
           c.req.method === "GET" || c.req.method === "HEAD"
             ? undefined
             : c.req.raw.body,
-      });
+        // Node's undici fetch requires half-duplex for ReadableStream bodies.
+        duplex: "half",
+      } as RequestInit);
+
+      // fetch already decompressed the body, so the upstream encoding/length no longer apply.
+      const responseHeaders = new Headers(response.headers);
+      responseHeaders.delete("content-encoding");
+      responseHeaders.delete("content-length");
 
       return new Response(response.body, {
         status: response.status,
-        headers: response.headers,
+        headers: responseHeaders,
       });
     };
 
     app.all("/anthropic/*", (c) =>
-      forward(c, "https://api.anthropic.com", "/anthropic", (headers, creds) => {
+      forward(c, upstreams.anthropic, "/anthropic", (headers, creds) => {
         if (creds.anthropicOAuthToken) {
           headers.set("authorization", `Bearer ${creds.anthropicOAuthToken}`);
         } else if (creds.anthropicApiKey) {
@@ -88,7 +104,7 @@ export class ByosCredentialProxy {
     );
 
     app.all("/openai/*", (c) =>
-      forward(c, "https://api.openai.com", "/openai", (headers, creds) => {
+      forward(c, upstreams.openai, "/openai", (headers, creds) => {
         if (creds.openaiApiKey) {
           headers.set("authorization", `Bearer ${creds.openaiApiKey}`);
         }
@@ -98,7 +114,7 @@ export class ByosCredentialProxy {
     app.all("/gemini/*", (c) =>
       forward(
         c,
-        "https://generativelanguage.googleapis.com",
+        upstreams.gemini,
         "/gemini",
         (headers, creds) => {
           if (creds.geminiApiKey) {

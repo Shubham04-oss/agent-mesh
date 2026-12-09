@@ -20,6 +20,8 @@ export interface Env {
   BETTER_AUTH_URL: string;
   WORKOS_API_KEY?: string;
   WORKOS_CLIENT_ID?: string;
+  // Comma-separated web app origins allowed for credentialed CORS + Better Auth trustedOrigins
+  WEB_ORIGIN?: string;
 
   // Cloudflare AI Gateway ("mandate" — authenticated, mandatory for cloud inference)
   CF_ACCOUNT_ID?: string;
