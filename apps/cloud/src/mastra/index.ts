@@ -28,7 +28,7 @@ export function createCloudMastra(env: Env) {
       "Route incoming Slack, Linear, GitHub, and scheduled routine events to the right teammate agent.",
       "When a teammate's local BYOS daemon is offline, summarize the pending task clearly so it executes cleanly once they reconnect.",
     ].join(" "),
-    model: anthropic("claude-sonnet-5-5"),
+    model: anthropic(env.CLOUD_AGENT_MODEL || "claude-sonnet-5-5"),
   });
 
   return new Mastra({

@@ -1,4 +1,4 @@
-import { Composio, type IncomingTriggerPayload } from "@composio/core";
+import { Composio, ValidationError, type IncomingTriggerPayload } from "@composio/core";
 import type { Env, TriggerQueueMessage } from "../env.js";
 
 /** Worker-safe Composio client (no telemetry / npm version check); null when COMPOSIO_API_KEY is unset. */
@@ -58,4 +58,13 @@ export function buildTriggerQueueMessage(
     idempotencyKey: `composio_${webhookId}`,
     receivedAt,
   };
+}
+
+/** HTTP status for Composio rejecting our input (unknown toolkit/slug, no connected account), else undefined. */
+export function composioClientErrorStatus(err: unknown): 400 | 422 | undefined {
+  if (err instanceof ValidationError) return 400;
+  const { statusCode, status } = (err ?? {}) as { statusCode?: number; status?: number };
+  const code = statusCode ?? status;
+  // 401/403/429 mean our key or quota is the problem, so they stay server errors.
+  return code && code >= 400 && code < 500 && ![401, 403, 429].includes(code) ? 422 : undefined;
 }

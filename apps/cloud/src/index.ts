@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import { ComposioWebhookPayloadError, type IncomingTriggerPayload } from "@composio/core";
@@ -10,6 +11,7 @@ import {
 import { createAuth, withDb } from "./auth.js";
 import {
   buildTriggerQueueMessage,
+  composioClientErrorStatus,
   createComposio,
   resolveAgentSession,
 } from "./composio/index.js";
@@ -332,6 +334,7 @@ app.post("/api/system-agent/chat", async (c) => {
 });
 
 // Composio: account connection + trigger management (session auth + agent-org middleware above)
+
 const ComposioConnectSchema = z.object({
   toolkit: z.string().min(1),
   callbackUrl: z.url().optional(),
@@ -342,15 +345,24 @@ app.post("/api/agents/:agentId/composio/connect", async (c) => {
   if (!parsed.success) {
     return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
+  const { toolkit, callbackUrl } = parsed.data;
+  // OAuth returns the user to callbackUrl, so only our own web origins are allowed (no open redirect).
+  if (callbackUrl && !parseOrigins(c.env.WEB_ORIGIN).includes(new URL(callbackUrl).origin)) {
+    return c.json({ error: "callbackUrl must be on an allowed web origin (WEB_ORIGIN)" }, 400);
+  }
   const composio = createComposio(c.env);
   if (!composio) {
     return c.json({ error: "Composio is not configured" }, 503);
   }
-  const session = await resolveAgentSession(c.env, composio, c.req.param("agentId"));
-  const request = await session.authorize(parsed.data.toolkit, {
-    callbackUrl: parsed.data.callbackUrl,
-  });
-  return c.json({ redirectUrl: request.redirectUrl, connectedAccountId: request.id });
+  try {
+    const session = await resolveAgentSession(c.env, composio, c.req.param("agentId"));
+    const request = await session.authorize(toolkit, { callbackUrl });
+    return c.json({ redirectUrl: request.redirectUrl, connectedAccountId: request.id });
+  } catch (err) {
+    const status = composioClientErrorStatus(err);
+    if (!status) throw err;
+    return c.json({ error: (err as Error).message }, status);
+  }
 });
 
 const ComposioTriggerSchema = z.object({
@@ -370,7 +382,14 @@ app.post("/api/agents/:agentId/composio/triggers", async (c) => {
   const agentId = c.req.param("agentId");
   const organizationId = c.get("organizationId")!; // agent-scoped middleware rejects null
   const { triggerSlug, triggerConfig } = parsed.data;
-  const { triggerId } = await composio.triggers.create(agentId, triggerSlug, { triggerConfig });
+  let triggerId: string;
+  try {
+    ({ triggerId } = await composio.triggers.create(agentId, triggerSlug, { triggerConfig }));
+  } catch (err) {
+    const status = composioClientErrorStatus(err);
+    if (!status) throw err;
+    return c.json({ error: (err as Error).message }, status);
+  }
   const [row] = await withDb(c.env, (db) =>
     db
       .insert(schema.triggerSubscriptions)
@@ -446,9 +465,17 @@ app.post("/api/composio/webhooks", async (c) => {
 // Composio MCP proxy for local daemons: the project API key (session.mcp.headers) is added
 // here and never reaches daemons or agent VMs. Outside /api, so daemon-token auth only.
 const composioMcpCache = new Map<string, { url: string; headers: Record<string, string> }>();
+const COMPOSIO_MCP_CACHE_MAX = 500;
+const MCP_MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MCP_FORWARD_HEADERS = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"];
 
-app.all("/mcp/composio/:agentId", async (c) => {
+app.all(
+  "/mcp/composio/:agentId",
+  bodyLimit({
+    maxSize: MCP_MAX_BODY_BYTES,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  }),
+  async (c) => {
   const agentId = c.req.param("agentId");
   const token = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "");
   if (!token) {
@@ -471,6 +498,10 @@ app.all("/mcp/composio/:agentId", async (c) => {
       const session = await resolveAgentSession(c.env, composio, agentId, forceNew);
       mcp = { url: session.mcp.url, headers: session.mcp.headers ?? {} };
       composioMcpCache.set(agentId, mcp);
+      // Map iterates in insertion order, so the first key is the oldest.
+      if (composioMcpCache.size > COMPOSIO_MCP_CACHE_MAX) {
+        composioMcpCache.delete(composioMcpCache.keys().next().value!);
+      }
     }
     const headers = new Headers(mcp.headers);
     for (const name of MCP_FORWARD_HEADERS) {
@@ -490,7 +521,8 @@ app.all("/mcp/composio/:agentId", async (c) => {
   const headers = new Headers(upstream.headers);
   for (const name of ["content-encoding", "content-length", "set-cookie"]) headers.delete(name);
   return new Response(upstream.body, { status: upstream.status, headers });
-});
+  },
+);
 
 export { AgentActorDO, AgentRoutineWorkflow };
 

@@ -317,36 +317,74 @@ async function run() {
   assert.equal(deniedReply.status, "denied");
   console.log("   ✓ Ungranted peer ask denied cleanly");
 
-  console.log("7. Testing Composio Standard Webhooks HMAC + R2 thread cold archive...");
-  const badHook = await fetch(`${CLOUD_HTTP}/api/composio/webhooks`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ triggerName: "FAKE" }),
-  });
-  assert.equal(badHook.status, 401);
-
-  const hookBody = JSON.stringify({
-    triggerName: "LINEAR_ISSUE_ASSIGNED",
-    organizationId: "org-demo",
-    targetAgentId: "agent-alice",
-    data: { issue: "ENG-42" },
-  });
-  const hookTs = String(Math.floor(Date.now() / 1000));
-  const hookId = `msg_${runId}`;
-  const sig = createHmac("sha256", COMPOSIO_SECRET)
-    .update(`${hookId}.${hookTs}.${hookBody}`)
-    .digest("base64");
-  const goodHook = await fetch(`${CLOUD_HTTP}/api/composio/webhooks`, {
-    method: "POST",
-    headers: {
+  console.log("7. Testing Composio SDK webhooks (signature, trigger_subscriptions routing, retry dedupe) + R2 cold archive...");
+  const signHook = (body: string, id: string) => {
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = createHmac("sha256", COMPOSIO_SECRET).update(`${id}.${ts}.${body}`).digest("base64");
+    return {
       "content-type": "application/json",
-      "webhook-id": hookId,
-      "webhook-timestamp": hookTs,
+      "webhook-id": id,
+      "webhook-timestamp": ts,
       "webhook-signature": `v1,${sig}`,
-    },
-    body: hookBody,
-  });
-  assert.equal(goodHook.status, 202);
+    };
+  };
+  // Composio V3 trigger payload; trigger_id must match a seeded trigger_subscriptions row to be routed.
+  const v3Hook = (triggerId: string) =>
+    JSON.stringify({
+      id: `evt_${runId}`,
+      timestamp: new Date().toISOString(),
+      type: "composio.trigger.message",
+      metadata: {
+        log_id: `log_${runId}`,
+        trigger_slug: "LINEAR_ISSUE_ASSIGNED_TRIGGER",
+        trigger_id: triggerId,
+        connected_account_id: "ca_demo",
+        auth_config_id: "ac_demo",
+        user_id: "agent-alice",
+      },
+      data: { issue: "ENG-42", runId },
+    });
+  const postHook = (body: string, headers: Record<string, string> = { "content-type": "application/json" }) =>
+    fetch(`${CLOUD_HTTP}/api/composio/webhooks`, { method: "POST", headers, body });
+
+  const routedBody = v3Hook("ti_demo_linear_assigned");
+  const unsignedHook = await postHook(routedBody);
+  if (unsignedHook.status === 503) {
+    // COMPOSIO_API_KEY unset: the SDK webhook route is disabled entirely (fail closed).
+    const signedHook = await postHook(routedBody, signHook(routedBody, `msg_${runId}`));
+    assert.equal(signedHook.status, 503);
+    console.log("   ✓ Composio not configured (COMPOSIO_API_KEY unset): webhooks fail closed with 503");
+  } else {
+    assert.equal(unsignedHook.status, 401);
+
+    const unknownBody = v3Hook("ti_not_subscribed");
+    const unknownHook = await postHook(unknownBody, signHook(unknownBody, `msg_${runId}_unknown`));
+    assert.equal(unknownHook.status, 202);
+    assert.deepEqual(await unknownHook.json(), { accepted: false });
+
+    // Deliver the routed trigger twice with the same webhook-id, as a Composio retry would.
+    const hookId = `msg_${runId}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const hook = await postHook(routedBody, signHook(routedBody, hookId));
+      assert.equal(hook.status, 202);
+      assert.deepEqual(await hook.json(), { accepted: true });
+    }
+
+    const countTriggerTasks = async () => {
+      const res = await authedFetch("/api/agents/agent-alice/threads/trig_thread_agent-alice/messages");
+      assert.equal(res.status, 200);
+      const { messages } = (await res.json()) as { messages: Array<{ taskId: string | null }> };
+      return messages.filter((m) => m.taskId === `trig_composio_${hookId}`).length;
+    };
+    const deadline = Date.now() + 20_000;
+    while ((await countTriggerTasks()) === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    // Let the retried delivery pass through the queue (max_batch_timeout 5s) before counting again.
+    await new Promise((r) => setTimeout(r, 6_000));
+    assert.equal(await countTriggerTasks(), 1, "routed Composio trigger should reach agent-alice exactly once");
+    console.log("   ✓ Unsigned → 401, unsubscribed trigger ignored, routed trigger delivered once despite retry");
+  }
 
   const archiveRes = await authedFetch(
     `/api/agents/agent-alice/threads/${encodeURIComponent(threadId)}/archive`,

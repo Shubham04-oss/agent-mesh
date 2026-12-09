@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { IncomingTriggerPayload } from "@composio/core";
-import { buildTriggerQueueMessage } from "./index.js";
+import { ValidationError, type IncomingTriggerPayload } from "@composio/core";
+import { buildTriggerQueueMessage, composioClientErrorStatus } from "./index.js";
 
 const event: IncomingTriggerPayload = {
   id: "ti_nano",
@@ -57,5 +57,17 @@ describe("buildTriggerQueueMessage", () => {
     expect(msg.payload).toEqual({});
     expect(msg).not.toHaveProperty("routineId");
     expect(msg.idempotencyKey).toBe("composio_msg_9");
+  });
+});
+
+describe("composioClientErrorStatus", () => {
+  it("maps Composio input rejections to client errors and leaves server-side failures alone", () => {
+    expect(composioClientErrorStatus(new ValidationError("bad input"))).toBe(400);
+    expect(composioClientErrorStatus({ statusCode: 404 })).toBe(422); // unknown toolkit / trigger slug
+    expect(composioClientErrorStatus({ status: 400 })).toBe(422); // raw API client error
+    for (const code of [401, 403, 429, 500]) {
+      expect(composioClientErrorStatus({ statusCode: code })).toBeUndefined(); // our key/quota/their outage
+    }
+    expect(composioClientErrorStatus(new Error("Network connection failed"))).toBeUndefined();
   });
 });
