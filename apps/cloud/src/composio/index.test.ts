@@ -34,6 +34,10 @@ describe("verifyComposioWebhook", () => {
     expect(await verifyComposioWebhook(whsec, sign("msg_1", now, body, raw), body, now)).toBe(true);
   });
 
+  it("fails closed on a malformed whsec_ secret", async () => {
+    expect(await verifyComposioWebhook("whsec_!!not-base64!!", sign("msg_1", now, body), body, now)).toBe(false);
+  });
+
   it("rejects a tampered body", async () => {
     const headers = sign("msg_1", now, body);
     expect(await verifyComposioWebhook(secret, headers, body + " ", now)).toBe(false);

@@ -235,7 +235,7 @@ export class AgentActorDO extends DurableObject<Env> {
       if (seen.length > 0) {
         return { delivered: false, queued: false, duplicate: true };
       }
-      // ponytail: keys are kept forever; add TTL pruning if DO storage grows.
+      // TODO: keys are kept forever; add TTL pruning if DO storage grows.
       this.sql.exec(
         "INSERT INTO seen_idempotency_keys (idempotency_key, task_id, created_at) VALUES (?, ?, ?)",
         frame.idempotencyKey,
@@ -321,6 +321,12 @@ export class AgentActorDO extends DurableObject<Env> {
       return;
     }
 
+    // UI sockets may only heartbeat; every other frame type speaks for the agent's daemon.
+    if (frame.type !== "heartbeat.ping" && !this.ctx.getTags(ws).includes("daemon")) {
+      ws.send(JSON.stringify({ type: "error", message: "Frame not allowed for this connection" }));
+      return;
+    }
+
     switch (frame.type) {
       case "daemon.hello":
         this.sql.exec(
@@ -335,7 +341,7 @@ export class AgentActorDO extends DurableObject<Env> {
         break;
 
       case "task.stream": {
-        this.sql.exec("DELETE FROM offline_inbox WHERE task_id = ?", frame.taskId);
+        // Inbox row stays until task.result so a daemon crash mid-stream still gets redelivery.
         const threadId = frame.threadId ?? this.lookupThreadForTask(frame.taskId);
         if (threadId) {
           if (frame.providerSessionId) {
@@ -556,7 +562,7 @@ export class AgentActorDO extends DurableObject<Env> {
     if (!connectionString) return null;
     const db = createDb(connectionString);
     try {
-      // ponytail: only direct agent->agent grants; team/user-subject grants are not resolved here.
+      // TODO: only direct agent->agent grants; team/user-subject grants are not resolved here.
       // Relational API keeps operators on @agent-mesh/db's drizzle instance (cloud resolves a different copy).
       const rows = await db.query.agentGrants.findMany({
         columns: { scopes: true, memoryBoundary: true },

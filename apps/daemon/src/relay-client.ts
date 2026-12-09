@@ -21,6 +21,7 @@ export class CloudRelayClient {
   private connected = false;
   /** taskId -> last result frame (null while running). Dedupes at-least-once redelivery. */
   private readonly seenTasks = new Map<string, MeshFrame | null>();
+  private readonly runningTasks = new Map<string, string>(); // taskId -> agentId
 
   constructor(
     private readonly config: DaemonConfig,
@@ -44,6 +45,12 @@ export class CloudRelayClient {
     this.ws?.close();
     this.ws = null;
     this.connected = false;
+  }
+
+  /** The task this agent is running, if exactly one; used to stamp parentTaskId on peer asks. */
+  currentTaskFor(agentId: string): string | undefined {
+    const ids = [...this.runningTasks].filter(([, a]) => a === agentId).map(([id]) => id);
+    return ids.length === 1 ? ids[0] : undefined;
   }
 
   sendFrame(frame: MeshFrame): boolean {
@@ -140,6 +147,7 @@ export class CloudRelayClient {
     const providerKind = task.provider === "mastra" ? "claude" : task.provider;
     const adapter = getProviderAdapter(providerKind);
     const sessionToken = this.proxy.issueSessionToken(task.agentId);
+    this.runningTasks.set(task.taskId, task.agentId);
 
     try {
       const cmd = adapter.buildCommand({
@@ -147,6 +155,8 @@ export class CloudRelayClient {
         prompt: task.prompt,
         model: task.model,
         mcpConfigPath: path.join(homeDir, AGENT_HOME_PATHS.mcpConfigFile),
+        // The cloud only accepts peer asks that name a task it dispatched to this agent.
+        extraEnv: { AGENT_MESH_CURRENT_TASK_ID: task.taskId },
         supervised: this.driver.name === "local-dev",
         proxy: {
           proxyBaseUrl: `http://127.0.0.1:${this.config.proxyPort}`,
@@ -185,6 +195,7 @@ export class CloudRelayClient {
         timestamp: Date.now(),
       });
     } finally {
+      this.runningTasks.delete(task.taskId);
       this.proxy.revokeSessionToken(sessionToken);
     }
   }

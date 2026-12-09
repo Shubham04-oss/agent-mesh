@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { organization } from "better-auth/plugins";
-import { createDb, schema } from "@agent-mesh/db";
+import { createDb, schema, type MeshDb } from "@agent-mesh/db";
 import type { Env } from "./env.js";
 
 /**
@@ -17,8 +17,17 @@ export function createDbFromEnv(env: Env) {
   return createDb(connectionString);
 }
 
-export function createAuth(env: Env) {
+/** Runs fn with a request-scoped Postgres pool and always closes it. */
+export async function withDb<T>(env: Env, fn: (db: MeshDb) => Promise<T>): Promise<T> {
   const db = createDbFromEnv(env);
+  try {
+    return await fn(db);
+  } finally {
+    await db.$client.end();
+  }
+}
+
+export function createAuth(env: Env, db: MeshDb) {
 
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,

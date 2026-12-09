@@ -68,9 +68,14 @@ export async function verifyComposioWebhook(
     return false;
   }
 
-  const keyBytes = secret.startsWith("whsec_")
-    ? Uint8Array.from(atob(secret.slice(6)), (ch) => ch.charCodeAt(0))
-    : new TextEncoder().encode(secret);
+  let keyBytes: Uint8Array;
+  try {
+    keyBytes = secret.startsWith("whsec_")
+      ? Uint8Array.from(atob(secret.slice(6)), (ch) => ch.charCodeAt(0))
+      : new TextEncoder().encode(secret);
+  } catch {
+    return false; // malformed whsec_ secret: fail closed instead of throwing a 500
+  }
   const key = await crypto.subtle.importKey(
     "raw",
     keyBytes,

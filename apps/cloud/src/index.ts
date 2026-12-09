@@ -5,7 +5,7 @@ import {
   OfflinePolicySchema,
   TaskDispatchFrameSchema,
 } from "@agent-mesh/shared";
-import { createAuth, createDbFromEnv } from "./auth.js";
+import { createAuth, withDb } from "./auth.js";
 import {
   buildComposioMcpRouterUrl,
   enqueueComposioTrigger,
@@ -37,17 +37,19 @@ function parseOrigins(value: string | undefined): string[] {
 }
 
 async function getSessionOrgId(env: Env, headers: Headers) {
-  const session = await createAuth(env).api.getSession({ headers });
+  const session = await withDb(env, (db) => createAuth(env, db).api.getSession({ headers }));
   if (!session) return undefined;
   return session.session.activeOrganizationId ?? null;
 }
 
 /** Returns the agent's organizationId, or undefined if the agent does not exist. */
 async function getAgentOrgId(env: Env, agentId: string) {
-  const row = await createDbFromEnv(env).query.agents.findFirst({
-    columns: { organizationId: true },
-    where: (a, { eq }) => eq(a.id, agentId),
-  });
+  const row = await withDb(env, (db) =>
+    db.query.agents.findFirst({
+      columns: { organizationId: true },
+      where: (a, { eq }) => eq(a.id, agentId),
+    }),
+  );
   return row?.organizationId;
 }
 
@@ -65,16 +67,23 @@ async function sha256Hex(value: string): Promise<string> {
 
 /** A daemon token is valid if it matches DAEMON_DEVICE_TOKEN or a non-revoked daemon_devices row in the agent's org. */
 async function isValidDaemonToken(env: Env, token: string, agentOrgId: string) {
-  if (env.DAEMON_DEVICE_TOKEN && timingSafeEqual(token, env.DAEMON_DEVICE_TOKEN)) {
+  // Shared env token skips org scoping, so it is a dev-only convenience.
+  if (
+    env.ENVIRONMENT === "development" &&
+    env.DAEMON_DEVICE_TOKEN &&
+    timingSafeEqual(token, env.DAEMON_DEVICE_TOKEN)
+  ) {
     return true;
   }
-  // ponytail: assumes token_hash = hex SHA-256 of the raw token; nothing writes it yet.
+  // NOTE: assumes token_hash = hex SHA-256 of the raw token; nothing writes it yet.
   const tokenHash = await sha256Hex(token);
-  const device = await createDbFromEnv(env).query.daemonDevices.findFirst({
-    columns: { id: true },
-    where: (d, { and, eq, isNull }) =>
-      and(eq(d.tokenHash, tokenHash), eq(d.organizationId, agentOrgId), isNull(d.revokedAt)),
-  });
+  const device = await withDb(env, (db) =>
+    db.query.daemonDevices.findFirst({
+      columns: { id: true },
+      where: (d, { and, eq, isNull }) =>
+        and(eq(d.tokenHash, tokenHash), eq(d.organizationId, agentOrgId), isNull(d.revokedAt)),
+    }),
+  );
   return Boolean(device);
 }
 
@@ -114,10 +123,9 @@ app.get("/health", (c) =>
 );
 
 // Better Auth (Organizations, Teams, OIDC/SSO, WorkOS-ready)
-app.on(["POST", "GET"], "/api/auth/*", (c) => {
-  const auth = createAuth(c.env);
-  return auth.handler(c.req.raw);
-});
+app.on(["POST", "GET"], "/api/auth/*", (c) =>
+  withDb(c.env, (db) => createAuth(c.env, db).handler(c.req.raw)),
+);
 
 // Persistent Hibernatable WebSocket upgrade into per-agent Durable Object
 app.get("/ws/agent/:agentId", async (c) => {
@@ -198,10 +206,15 @@ app.post("/api/agents/:agentId/threads/:threadId/archive", async (c) => {
 app.post("/api/agents/:agentId/tasks", async (c) => {
   const agentId = c.req.param("agentId");
   const body = await c.req.json();
+  // API callers start a fresh root task; peer provenance is only set by AgentActorDO.
   const parsed = TaskDispatchFrameSchema.safeParse({
     ...body,
     type: "task.dispatch",
     agentId,
+    fromAgentId: null,
+    parentTaskId: undefined,
+    hopDepth: 0,
+    rootTaskId: body?.taskId,
   });
 
   if (!parsed.success) {

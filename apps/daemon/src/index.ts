@@ -54,6 +54,7 @@ async function main() {
       question: string;
       context?: string;
       timeoutSeconds?: number;
+      parentTaskId?: string;
     };
     const correlationId = crypto.randomUUID();
     const sent = relay.sendFrame({
@@ -61,7 +62,9 @@ async function main() {
       correlationId,
       fromAgentId: body.fromAgentId,
       toAgentId: body.toAgentId,
-      hopDepth: 0,
+      // MCP servers may not inherit the CLI's env (Codex filters it), so fall back to the running task.
+      parentTaskId: body.parentTaskId ?? relay.currentTaskFor(body.fromAgentId),
+      hopDepth: 0, // ignored by the cloud; depth comes from the stored parent task
       question: body.question,
       context: body.context,
       timeoutSeconds: body.timeoutSeconds ?? 300,
