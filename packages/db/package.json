@@ -10,6 +10,7 @@
   "scripts": {
     "generate": "drizzle-kit generate",
     "push": "drizzle-kit push",
+    "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "echo \"no db unit tests yet\""
   },
