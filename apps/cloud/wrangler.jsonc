@@ -58,6 +58,7 @@
   // ],
   "vars": {
     "ENVIRONMENT": "development",
-    "CF_AI_GATEWAY_ID": "mandate"
+    "CF_AI_GATEWAY_ID": "mandate",
+    "WEB_ORIGIN": "http://localhost:5173"
   }
 }

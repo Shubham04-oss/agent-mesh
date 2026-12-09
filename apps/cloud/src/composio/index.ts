@@ -37,3 +37,56 @@ export async function enqueueComposioTrigger(
   await env.TRIGGERS_QUEUE.send(msg);
   return msg;
 }
+
+const WEBHOOK_TOLERANCE_SECONDS = 5 * 60;
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * Verifies a Composio webhook (Standard Webhooks format):
+ * `webhook-signature: v1,<base64 HMAC-SHA256("${id}.${timestamp}.${rawBody}")>`.
+ * `whsec_`-prefixed secrets are base64-decoded per the spec; others are used as UTF-8 bytes.
+ */
+export async function verifyComposioWebhook(
+  secret: string | undefined,
+  headers: Headers,
+  rawBody: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<boolean> {
+  const id = headers.get("webhook-id");
+  const timestamp = headers.get("webhook-timestamp");
+  const signatureHeader = headers.get("webhook-signature");
+  if (!secret || !id || !timestamp || !signatureHeader) return false;
+
+  const ts = Number(timestamp);
+  if (!Number.isInteger(ts) || Math.abs(nowSeconds - ts) > WEBHOOK_TOLERANCE_SECONDS) {
+    return false;
+  }
+
+  const keyBytes = secret.startsWith("whsec_")
+    ? Uint8Array.from(atob(secret.slice(6)), (ch) => ch.charCodeAt(0))
+    : new TextEncoder().encode(secret);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${id}.${timestamp}.${rawBody}`),
+  );
+  const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
+
+  // Header may carry several space-separated signatures (key rotation).
+  return signatureHeader
+    .split(" ")
+    .some((entry) => entry.startsWith("v1,") && timingSafeEqual(entry.slice(3), expected));
+}

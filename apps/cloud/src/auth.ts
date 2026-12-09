@@ -9,17 +9,24 @@ import type { Env } from "./env.js";
  * Supports Organizations & Teams natively; Enterprise OIDC / WorkOS hooks plug into
  * `ssoProvider` and `organization.workosOrganizationId` without changing sessions.
  */
-export function createAuth(env: Env) {
+export function createDbFromEnv(env: Env) {
   const connectionString = env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL;
   if (!connectionString) {
     throw new Error("Missing HYPERDRIVE binding or DATABASE_URL for Better Auth");
   }
+  return createDb(connectionString);
+}
 
-  const db = createDb(connectionString);
+export function createAuth(env: Env) {
+  const db = createDbFromEnv(env);
 
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
+    trustedOrigins: (env.WEB_ORIGIN ?? "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean),
     database: drizzleAdapter(db, {
       provider: "pg",
       schema: {
