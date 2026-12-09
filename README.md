@@ -11,7 +11,7 @@ An interconnected, always-on network of personal & team AI agents combining:
 apps/
   cloud/           Cloudflare Workers: Hono, Better Auth, Mastra, AgentActorDO, Workflows, Queues, Composio
   daemon/          Local BYOS daemon: outbound WS relay, host credential proxy, ComputerDriver
-  web/             React + Vite control-plane dashboard
+  web/             TanStack Start + Cloudflare Workers control-plane dashboard
 packages/
   shared/          Canonical Zod protocol frames, Eve-style /home/agent manifest, ComputerDriver interface
   db/              Drizzle ORM Postgres schema (Better Auth + agents, agent_grants, routines, tasks, approvals)
