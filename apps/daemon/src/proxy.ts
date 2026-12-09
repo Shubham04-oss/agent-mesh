@@ -6,7 +6,13 @@ export interface HostUpstreamCredentials {
   anthropicOAuthToken?: string;
   openaiApiKey?: string;
   geminiApiKey?: string;
+  /** Cloud Worker https origin (from cloudRelayUrl) and this daemon's device token, for Composio MCP. */
+  cloudBaseUrl?: string;
+  daemonDeviceToken?: string;
 }
+
+// MCP Streamable HTTP headers; everything else (incl. the sbx token) stays on the host.
+const MCP_FORWARD_HEADERS = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"];
 
 export const DEFAULT_UPSTREAM_ORIGINS = {
   anthropic: "https://api.anthropic.com",
@@ -44,33 +50,14 @@ export class ByosCredentialProxy {
       c.json({ ok: true, activeSessions: this.activeSessions.size }),
     );
 
-    const forward = async (
-      c: Context,
-      upstreamOrigin: string,
-      prefix: string,
-      injectAuth: (headers: Headers, creds: HostUpstreamCredentials) => void,
-    ) => {
+    const sessionFor = (c: Context) => {
       const authHeader =
         c.req.header("authorization") ?? c.req.header("x-api-key") ?? "";
       const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+      return this.activeSessions.get(token);
+    };
 
-      if (!this.activeSessions.has(token)) {
-        return c.json({ error: "Invalid sandbox session token" }, 401);
-      }
-
-      const incomingUrl = new URL(c.req.url);
-      const upstreamPath = incomingUrl.pathname.replace(
-        new RegExp(`^${prefix}`),
-        "",
-      );
-      const targetUrl = `${upstreamOrigin}${upstreamPath}${incomingUrl.search}`;
-
-      const headers = new Headers(c.req.raw.headers);
-      headers.delete("host");
-      headers.delete("authorization");
-      headers.delete("x-api-key");
-      injectAuth(headers, getCredentials());
-
+    const pipe = async (c: Context, targetUrl: string, headers: Headers) => {
       const response = await fetch(targetUrl, {
         method: c.req.method,
         headers,
@@ -92,6 +79,55 @@ export class ByosCredentialProxy {
         headers: responseHeaders,
       });
     };
+
+    const forward = async (
+      c: Context,
+      upstreamOrigin: string,
+      prefix: string,
+      injectAuth: (headers: Headers, creds: HostUpstreamCredentials) => void,
+    ) => {
+      if (!sessionFor(c)) {
+        return c.json({ error: "Invalid sandbox session token" }, 401);
+      }
+
+      const incomingUrl = new URL(c.req.url);
+      const upstreamPath = incomingUrl.pathname.replace(
+        new RegExp(`^${prefix}`),
+        "",
+      );
+      const targetUrl = `${upstreamOrigin}${upstreamPath}${incomingUrl.search}`;
+
+      const headers = new Headers(c.req.raw.headers);
+      headers.delete("host");
+      headers.delete("authorization");
+      headers.delete("x-api-key");
+      injectAuth(headers, getCredentials());
+
+      return pipe(c, targetUrl, headers);
+    };
+
+    // Composio MCP: the cloud Worker holds the Composio project key; the VM only ever sees its sbx token.
+    app.all("/composio/mcp", async (c) => {
+      const session = sessionFor(c);
+      if (!session) {
+        return c.json({ error: "Invalid sandbox session token" }, 401);
+      }
+      const { cloudBaseUrl, daemonDeviceToken } = getCredentials();
+      if (!cloudBaseUrl || !daemonDeviceToken) {
+        return c.json({ error: "Cloud relay not configured" }, 503);
+      }
+
+      const headers = new Headers({ authorization: `Bearer ${daemonDeviceToken}` });
+      for (const name of MCP_FORWARD_HEADERS) {
+        const value = c.req.header(name);
+        if (value) headers.set(name, value);
+      }
+      return pipe(
+        c,
+        `${cloudBaseUrl}/mcp/composio/${encodeURIComponent(session.agentId)}`,
+        headers,
+      );
+    });
 
     app.all("/anthropic/*", (c) =>
       forward(c, upstreams.anthropic, "/anthropic", (headers, creds) => {

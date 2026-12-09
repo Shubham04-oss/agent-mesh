@@ -19,6 +19,7 @@ export const AGENT_HOME_PATHS = {
 export const McpServerConfigSchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
+  type: z.enum(["stdio", "http", "sse"]).optional(),
   url: z.url().optional(),
   env: z.record(z.string(), z.string()).optional(),
   headers: z.record(z.string(), z.string()).optional(),
@@ -43,7 +44,8 @@ export function createDefaultAgentHomeManifest(input: {
   agentId: string;
   displayName: string;
   networkMcpCommand?: string;
-  composioMcpUrl?: string;
+  /** Daemon ByosCredentialProxy `/composio/mcp` route; the Composio key stays in the cloud. */
+  composioProxyUrl?: string;
 }): AgentHomeManifest {
   const mcpServers: AgentMcpManifest["mcpServers"] = {
     "agent-mesh-network": {
@@ -56,9 +58,12 @@ export function createDefaultAgentHomeManifest(input: {
     },
   };
 
-  if (input.composioMcpUrl) {
+  if (input.composioProxyUrl) {
     mcpServers["composio-router"] = {
-      url: input.composioMcpUrl,
+      type: "http",
+      url: input.composioProxyUrl,
+      // Literal placeholder expanded by the CLI from its env: no token is ever written to disk.
+      headers: { Authorization: "Bearer ${AGENT_MESH_SANDBOX_TOKEN}" },
     };
   }
 

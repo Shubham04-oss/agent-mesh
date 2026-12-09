@@ -30,7 +30,7 @@ describe("ByosCredentialProxy", () => {
 describe("ByosCredentialProxy forwarding", () => {
   let server: http.Server;
   let origin: string;
-  let received: { headers: http.IncomingHttpHeaders; body: string } | null;
+  let received: { url?: string; headers: http.IncomingHttpHeaders; body: string } | null;
   let gzipResponse = false;
 
   beforeAll(async () => {
@@ -38,7 +38,7 @@ describe("ByosCredentialProxy forwarding", () => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
-        received = { headers: req.headers, body: Buffer.concat(chunks).toString("utf8") };
+        received = { url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString("utf8") };
         const payload = Buffer.from(JSON.stringify({ id: "msg_1", ok: true }));
         if (gzipResponse) {
           const gz = zlib.gzipSync(payload);
@@ -63,12 +63,11 @@ describe("ByosCredentialProxy forwarding", () => {
   const setup = () => {
     received = null;
     const proxy = new ByosCredentialProxy();
-    const app = proxy.createApp(() => ({ anthropicApiKey: "sk-ant-real" }), {
-      anthropic: origin,
-      openai: origin,
-      gemini: origin,
-    });
-    return { app, token: proxy.issueSessionToken("agent-alice") };
+    const app = proxy.createApp(
+      () => ({ anthropicApiKey: "sk-ant-real", cloudBaseUrl: origin, daemonDeviceToken: "dev-device-token" }),
+      { anthropic: origin, openai: origin, gemini: origin },
+    );
+    return { app, proxy, token: proxy.issueSessionToken("agent-alice") };
   };
 
   it("streams the POST body upstream and swaps the sandbox token for the real key", async () => {
@@ -87,6 +86,48 @@ describe("ByosCredentialProxy forwarding", () => {
     expect(received?.body).toBe(body);
     expect(received?.headers["x-api-key"]).toBe("sk-ant-real");
     expect(JSON.stringify(received?.headers)).not.toContain(token);
+  });
+
+  it("forwards Composio MCP to the cloud as the token's agent, swapping in the device token", async () => {
+    gzipResponse = false;
+    const { app, proxy } = setup();
+    const token = proxy.issueSessionToken("agent bob");
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+
+    const res = await app.request("/composio/mcp", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-session-id": "mcp-sess-1",
+        cookie: "not-forwarded=1",
+      },
+      body,
+    });
+
+    expect(res.status).toBe(200);
+    expect(received?.url).toBe("/mcp/composio/agent%20bob");
+    expect(received?.headers.authorization).toBe("Bearer dev-device-token");
+    expect(received?.headers["mcp-session-id"]).toBe("mcp-sess-1");
+    expect(received?.headers.cookie).toBeUndefined();
+    expect(received?.body).toBe(body);
+    expect(JSON.stringify(received)).not.toContain(token);
+
+    received = null;
+    const denied = await app.request("/composio/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer sbx_bogus" },
+      body,
+    });
+    expect(denied.status).toBe(401);
+    expect(received).toBeNull();
+
+    const unconfigured = new ByosCredentialProxy();
+    const noCloud = await unconfigured.createApp(() => ({})).request("/composio/mcp", {
+      headers: { authorization: `Bearer ${unconfigured.issueSessionToken("agent bob")}` },
+    });
+    expect(noCloud.status).toBe(503);
   });
 
   it("returns readable JSON when the upstream responds gzip-encoded", async () => {
