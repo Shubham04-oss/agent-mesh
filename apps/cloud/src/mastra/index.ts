@@ -21,13 +21,14 @@ export function createCloudMastra(env: Env) {
   });
 
   const systemTriageAgent = new Agent({
+    id: "system-triage",
     name: "System Triage & Coordinator",
     instructions: [
       "You are the always-on cloud system coordinator for an interconnected team of personal and team agents.",
       "Route incoming Slack, Linear, GitHub, and scheduled routine events to the right teammate agent.",
       "When a teammate's local BYOS daemon is offline, summarize the pending task clearly so it executes cleanly once they reconnect.",
     ].join(" "),
-    model: anthropic("claude-sonnet-4-20250514"),
+    model: anthropic("claude-sonnet-5-5"),
   });
 
   return new Mastra({

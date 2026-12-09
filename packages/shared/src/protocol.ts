@@ -93,7 +93,7 @@ export const TaskDispatchFrameSchema = z.object({
   prompt: z.string().min(1),
   provider: z.enum(["claude", "codex", "gemini", "mastra"]).default("claude"),
   model: z.string().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const TaskStreamFrameSchema = z.object({
@@ -149,7 +149,7 @@ export const ApprovalRequestFrameSchema = z.object({
   agentId: z.string().min(1),
   action: z.string().min(1),
   reason: z.string().min(1),
-  payload: z.record(z.unknown()).optional(),
+  payload: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const ApprovalResolveFrameSchema = z.object({

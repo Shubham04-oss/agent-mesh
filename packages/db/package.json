@@ -14,10 +14,10 @@
     "test": "echo \"no db unit tests yet\""
   },
   "dependencies": {
-    "drizzle-orm": "^0.41.0",
-    "postgres": "^3.4.5"
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.30.6"
+    "drizzle-kit": "^0.31.11"
   }
 }

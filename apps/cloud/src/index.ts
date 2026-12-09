@@ -205,7 +205,7 @@ app.post("/api/agents/:agentId/threads/:threadId/archive", async (c) => {
 // Dispatch a task to an agent (online local BYOS daemon or offline durable inbox)
 app.post("/api/agents/:agentId/tasks", async (c) => {
   const agentId = c.req.param("agentId");
-  const body = await c.req.json();
+  const body = await c.req.json<Record<string, unknown>>();
   // API callers start a fresh root task; peer provenance is only set by AgentActorDO.
   const parsed = TaskDispatchFrameSchema.safeParse({
     ...body,
@@ -214,11 +214,11 @@ app.post("/api/agents/:agentId/tasks", async (c) => {
     fromAgentId: null,
     parentTaskId: undefined,
     hopDepth: 0,
-    rootTaskId: body?.taskId,
+    rootTaskId: typeof body.taskId === "string" ? body.taskId : undefined,
   });
 
   if (!parsed.success) {
-    return c.json({ error: parsed.error.flatten() }, 400);
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
 
   const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
@@ -239,7 +239,7 @@ const TriggerRoutineSchema = z.object({
 app.post("/api/routines/trigger", async (c) => {
   const parsed = TriggerRoutineSchema.safeParse(await c.req.json());
   if (!parsed.success) {
-    return c.json({ error: parsed.error.flatten() }, 400);
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
 
   const organizationId = c.get("organizationId");

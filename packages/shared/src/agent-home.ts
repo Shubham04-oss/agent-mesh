@@ -19,13 +19,13 @@ export const AGENT_HOME_PATHS = {
 export const McpServerConfigSchema = z.object({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
-  url: z.string().url().optional(),
-  env: z.record(z.string()).optional(),
-  headers: z.record(z.string()).optional(),
+  url: z.url().optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
 });
 
 export const AgentMcpManifestSchema = z.object({
-  mcpServers: z.record(McpServerConfigSchema),
+  mcpServers: z.record(z.string(), McpServerConfigSchema),
 });
 
 export type AgentMcpManifest = z.infer<typeof AgentMcpManifestSchema>;

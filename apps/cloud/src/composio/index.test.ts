@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { buildComposioMcpRouterUrl, verifyComposioWebhook } from "./index.js";
 
@@ -15,8 +14,11 @@ describe("verifyComposioWebhook", () => {
   const body = JSON.stringify({ triggerName: "GITHUB_PUSH", data: { a: 1 } });
   const now = 1_700_000_000;
 
-  function sign(id: string, ts: number, raw: string, key: string | Buffer = secret) {
-    const sig = createHmac("sha256", key).update(`${id}.${ts}.${raw}`).digest("base64");
+  async function sign(id: string, ts: number, raw: string, key: string | Uint8Array = secret) {
+    const keyBytes = typeof key === "string" ? new TextEncoder().encode(key) : key;
+    const cryptoKey = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(`${id}.${ts}.${raw}`));
+    const sig = btoa(String.fromCharCode(...new Uint8Array(mac)));
     return new Headers({
       "webhook-id": id,
       "webhook-timestamp": String(ts),
@@ -25,36 +27,36 @@ describe("verifyComposioWebhook", () => {
   }
 
   it("accepts a valid signature", async () => {
-    expect(await verifyComposioWebhook(secret, sign("msg_1", now, body), body, now)).toBe(true);
+    expect(await verifyComposioWebhook(secret, await sign("msg_1", now, body), body, now)).toBe(true);
   });
 
   it("accepts whsec_ base64 secrets", async () => {
-    const raw = Buffer.from("raw-key-bytes");
-    const whsec = `whsec_${raw.toString("base64")}`;
-    expect(await verifyComposioWebhook(whsec, sign("msg_1", now, body, raw), body, now)).toBe(true);
+    const raw = new TextEncoder().encode("raw-key-bytes");
+    const whsec = `whsec_${btoa("raw-key-bytes")}`;
+    expect(await verifyComposioWebhook(whsec, await sign("msg_1", now, body, raw), body, now)).toBe(true);
   });
 
   it("fails closed on a malformed whsec_ secret", async () => {
-    expect(await verifyComposioWebhook("whsec_!!not-base64!!", sign("msg_1", now, body), body, now)).toBe(false);
+    expect(await verifyComposioWebhook("whsec_!!not-base64!!", await sign("msg_1", now, body), body, now)).toBe(false);
   });
 
   it("rejects a tampered body", async () => {
-    const headers = sign("msg_1", now, body);
+    const headers = await sign("msg_1", now, body);
     expect(await verifyComposioWebhook(secret, headers, body + " ", now)).toBe(false);
   });
 
   it("rejects a wrong secret", async () => {
-    const headers = sign("msg_1", now, body, "other");
+    const headers = await sign("msg_1", now, body, "other");
     expect(await verifyComposioWebhook(secret, headers, body, now)).toBe(false);
   });
 
   it("rejects stale timestamps", async () => {
-    const headers = sign("msg_1", now - 301, body);
+    const headers = await sign("msg_1", now - 301, body);
     expect(await verifyComposioWebhook(secret, headers, body, now)).toBe(false);
   });
 
   it("fails closed when secret or headers are missing", async () => {
-    expect(await verifyComposioWebhook(undefined, sign("msg_1", now, body), body, now)).toBe(false);
+    expect(await verifyComposioWebhook(undefined, await sign("msg_1", now, body), body, now)).toBe(false);
     expect(await verifyComposioWebhook(secret, new Headers(), body, now)).toBe(false);
   });
 });
