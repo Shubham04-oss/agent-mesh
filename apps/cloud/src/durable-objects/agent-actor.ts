@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  MAX_DELEGATION_HOP_DEPTH,
   MeshFrameSchema,
   type ChatMessageRecord,
   type MeshFrame,
@@ -396,6 +397,19 @@ export class AgentActorDO extends DurableObject<Env> {
   }
 
   private async forwardPeerAsk(frame: PeerAskFrame): Promise<void> {
+    const nextHopDepth = frame.hopDepth + 1;
+    if (nextHopDepth > MAX_DELEGATION_HOP_DEPTH) {
+      await this.deliverPeerReply({
+        type: "peer.reply",
+        correlationId: frame.correlationId,
+        fromAgentId: frame.toAgentId,
+        toAgentId: frame.fromAgentId,
+        answer: `Delegation blocked: max hop depth (${MAX_DELEGATION_HOP_DEPTH}) exceeded.`,
+        status: "denied",
+      });
+      return;
+    }
+
     const now = Date.now();
     this.sql.exec(
       "INSERT OR REPLACE INTO pending_peer_calls (correlation_id, from_agent_id, to_agent_id, question, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
@@ -415,6 +429,10 @@ export class AgentActorDO extends DurableObject<Env> {
       threadId: `peer_thread_${frame.correlationId}`,
       agentId: frame.toAgentId,
       fromAgentId: frame.fromAgentId,
+      parentTaskId: frame.parentTaskId,
+      rootTaskId: frame.rootTaskId ?? frame.parentTaskId ?? `peer_${frame.correlationId}`,
+      hopDepth: nextHopDepth,
+      idempotencyKey: `peer_${frame.correlationId}`,
       prompt: [
         `[Delegated question from teammate agent ${frame.fromAgentId}]`,
         frame.question,

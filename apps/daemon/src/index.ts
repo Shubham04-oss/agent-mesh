@@ -61,6 +61,7 @@ async function main() {
       correlationId,
       fromAgentId: body.fromAgentId,
       toAgentId: body.toAgentId,
+      hopDepth: 0,
       question: body.question,
       context: body.context,
       timeoutSeconds: body.timeoutSeconds ?? 300,

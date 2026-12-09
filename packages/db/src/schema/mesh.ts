@@ -1,4 +1,5 @@
 import {
+  bigint,
   boolean,
   index,
   integer,
@@ -8,7 +9,24 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { organization, team, user } from "./auth.js";
+import { organization, team, user } from "./auth";
+import {
+  agentKindEnum,
+  agentRuntimeTypeEnum,
+  approvalPolicyEnum,
+  approvalStatusEnum,
+  billingSourceEnum,
+  grantSubjectTypeEnum,
+  grantTargetTypeEnum,
+  memoryBoundaryEnum,
+  offlinePolicyEnum,
+  providerKindEnum,
+  skillScopeEnum,
+  taskStatusEnum,
+  teamAgentRoleEnum,
+  threadStatusEnum,
+  toolConnectionKindEnum,
+} from "./enums";
 
 /**
  * Every agent in the network—whether a human's Personal Agent (Local BYOS microVM),
@@ -29,11 +47,19 @@ export const agents = pgTable(
     }),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
-    kind: text("kind").notNull().default("personal"), // personal | specialist | system
-    runtimeType: text("runtime_type").notNull().default("local_byos_vm"), // local_byos_vm | cloudflare_mastra | cloud_vm
-    defaultProvider: text("default_provider").notNull().default("claude"), // claude | codex | gemini | mastra
-    r2HomePrefix: text("r2_home_prefix"), // synced Eve-style /home/agent prefix in Cloudflare R2
+    kind: agentKindEnum("kind").notNull().default("personal"),
+    runtimeType: agentRuntimeTypeEnum("runtime_type")
+      .notNull()
+      .default("local_byos_vm"),
+    defaultProvider: providerKindEnum("default_provider")
+      .notNull()
+      .default("claude"),
+    r2HomePrefix: text("r2_home_prefix"),
     composioEntityId: text("composio_entity_id"),
+    dailyTokenLimit: integer("daily_token_limit"),
+    monthlyBudgetMicrocents: bigint("monthly_budget_microcents", {
+      mode: "number",
+    }),
     isOnline: boolean("is_online").notNull().default(false),
     lastSeenAt: timestamp("last_seen_at"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -48,7 +74,6 @@ export const agents = pgTable(
 
 /**
  * Links agents into Human, Hybrid, or pure Agentic Teams (squads).
- * Humans join via Better Auth's `team_member`; agents join via `team_agent`.
  */
 export const teamAgents = pgTable(
   "team_agent",
@@ -60,7 +85,7 @@ export const teamAgents = pgTable(
     agentId: text("agent_id")
       .notNull()
       .references(() => agents.id, { onDelete: "cascade" }),
-    role: text("role").notNull().default("specialist"), // lead | specialist | personal_member
+    role: teamAgentRoleEnum("role").notNull().default("specialist"),
     canRespondToExternal: boolean("can_respond_to_external")
       .notNull()
       .default(false),
@@ -74,8 +99,7 @@ export const teamAgents = pgTable(
 
 /**
  * Polymorphic Subject -> Target permission graph.
- * Avoids N^2 grants across large orgs: a Human Team, User, or Agent can be granted
- * scoped access to another Agent or an entire Agentic Squad with an explicit memory boundary.
+ * Enforces scopes, memory isolation boundaries, approval gates, and rate/token caps.
  */
 export const agentGrants = pgTable(
   "agent_grants",
@@ -84,16 +108,17 @@ export const agentGrants = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
-    subjectType: text("subject_type").notNull(), // agent | user | team
+    subjectType: grantSubjectTypeEnum("subject_type").notNull(),
     subjectId: text("subject_id").notNull(),
-    targetType: text("target_type").notNull(), // agent | team
+    targetType: grantTargetTypeEnum("target_type").notNull(),
     targetId: text("target_id").notNull(),
     scopes: jsonb("scopes").$type<string[]>().notNull().default(["ask"]),
-    /** Prevents personal agents from leaking private memory when answering work teammates. */
-    memoryBoundary: text("memory_boundary").notNull().default("work_only"), // none | work_only | team_shared
-    requireApproval: text("require_approval")
+    memoryBoundary: memoryBoundaryEnum("memory_boundary")
       .notNull()
-      .default("external_actions"), // never | external_actions | always
+      .default("work_only"),
+    requireApproval: approvalPolicyEnum("require_approval")
+      .notNull()
+      .default("external_actions"),
     maxTasksPerHour: integer("max_tasks_per_hour").notNull().default(30),
     dailyTokenBudget: integer("daily_token_budget"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -130,7 +155,9 @@ export const routines = pgTable(
     cronExpression: text("cron_expression").notNull(),
     timezone: text("timezone").notNull().default("UTC"),
     prompt: text("prompt").notNull(),
-    offlinePolicy: text("offline_policy").notNull().default("queue_for_local"), // queue_for_local | cloud_fallback | skip_if_stale
+    offlinePolicy: offlinePolicyEnum("offline_policy")
+      .notNull()
+      .default("queue_for_local"),
     enabled: boolean("enabled").notNull().default(true),
     lastRunAt: timestamp("last_run_at"),
     nextRunAt: timestamp("next_run_at"),
@@ -141,8 +168,8 @@ export const routines = pgTable(
 
 /**
  * Lightweight thread metadata index in AWS Postgres.
- * Full hot chat transcripts, tool calls, and live CLI provider sessions live in
- * Cloudflare `AgentActorDO` SQLite and archive cold to Cloudflare R2 (`r2_archive_key`).
+ * Full hot chat transcripts & CLI sessions live in Cloudflare `AgentActorDO` SQLite
+ * and cold-archive to Cloudflare R2 (`r2_archive_key`).
  */
 export const threads = pgTable(
   "threads",
@@ -156,11 +183,11 @@ export const threads = pgTable(
       .references(() => agents.id, { onDelete: "cascade" }),
     teamId: text("team_id").references(() => team.id, { onDelete: "set null" }),
     title: text("title").notNull(),
-    status: text("status").notNull().default("active"), // active | archived
-    doKey: text("do_key").notNull(), // Durable Object key owning hot SQLite chat state
+    status: threadStatusEnum("status").notNull().default("active"),
+    doKey: text("do_key").notNull(),
     lastMessagePreview: text("last_message_preview"),
     messageCount: integer("message_count").notNull().default(0),
-    r2ArchiveKey: text("r2_archive_key"), // set when cold-archived to Cloudflare R2
+    r2ArchiveKey: text("r2_archive_key"),
     lastActivityAt: timestamp("last_activity_at").notNull().defaultNow(),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -172,7 +199,8 @@ export const threads = pgTable(
 );
 
 /**
- * Org-wide queryable task ledger (supports individual agent tasks and squad delegations).
+ * Org-wide queryable task ledger with delegation-chain loop protection
+ * (`parentTaskId`, `rootTaskId`, `hopDepth`) and webhook/queue `idempotencyKey`.
  */
 export const tasks = pgTable(
   "tasks",
@@ -193,11 +221,17 @@ export const tasks = pgTable(
     fromAgentId: text("from_agent_id").references(() => agents.id, {
       onDelete: "set null",
     }),
+    parentTaskId: text("parent_task_id"),
+    rootTaskId: text("root_task_id"),
+    /** Incremented on every peer hop; hard-capped (default max 5) to block infinite delegation loops. */
+    hopDepth: integer("hop_depth").notNull().default(0),
+    /** Deduplicates at-least-once deliveries from Cloudflare Queues and Composio webhooks. */
+    idempotencyKey: text("idempotency_key"),
     routineId: text("routine_id").references(() => routines.id, {
       onDelete: "set null",
     }),
     workflowInstanceId: text("workflow_instance_id"),
-    status: text("status").notNull().default("queued"), // queued | running | waiting_for_peer | waiting_for_approval | completed | failed | cancelled
+    status: taskStatusEnum("status").notNull().default("queued"),
     prompt: text("prompt").notNull(),
     summary: text("summary"),
     error: text("error"),
@@ -207,6 +241,11 @@ export const tasks = pgTable(
   (table) => [
     index("tasks_target_status_idx").on(table.targetAgentId, table.status),
     index("tasks_org_status_idx").on(table.organizationId, table.status),
+    index("tasks_root_idx").on(table.rootTaskId),
+    uniqueIndex("tasks_org_idempotency_uniq").on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
   ],
 );
 
@@ -226,7 +265,7 @@ export const approvals = pgTable(
     action: text("action").notNull(),
     reason: text("reason").notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>(),
-    status: text("status").notNull().default("pending"), // pending | approved | rejected
+    status: approvalStatusEnum("status").notNull().default("pending"),
     decidedByUserId: text("decided_by_user_id").references(() => user.id, {
       onDelete: "set null",
     }),
@@ -235,6 +274,175 @@ export const approvals = pgTable(
   },
   (table) => [
     index("approvals_org_status_idx").on(table.organizationId, table.status),
+  ],
+);
+
+/**
+ * Token & cost ledger powering Paperclip-style hard budgets, rate metering,
+ * and billing analytics across BYOS, BYOK, and Cloudflare AI Gateway (`mandate`).
+ */
+export const usageEvents = pgTable(
+  "usage_events",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    taskId: text("task_id").references(() => tasks.id, {
+      onDelete: "set null",
+    }),
+    billingSource: billingSourceEnum("billing_source").notNull(),
+    provider: providerKindEnum("provider").notNull(),
+    model: text("model").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cachedTokens: integer("cached_tokens").notNull().default(0),
+    costMicrocents: bigint("cost_microcents", { mode: "number" })
+      .notNull()
+      .default(0),
+    aiGatewayLogId: text("ai_gateway_log_id"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("usage_events_org_time_idx").on(
+      table.organizationId,
+      table.createdAt,
+    ),
+    index("usage_events_agent_time_idx").on(table.agentId, table.createdAt),
+  ],
+);
+
+/**
+ * Connected external SaaS apps (Composio) and custom MCP servers scoped to
+ * a user, agent, or team. OAuth tokens never live inside agent microVMs.
+ */
+export const toolConnections = pgTable(
+  "tool_connections",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    agentId: text("agent_id").references(() => agents.id, {
+      onDelete: "cascade",
+    }),
+    teamId: text("team_id").references(() => team.id, { onDelete: "cascade" }),
+    kind: toolConnectionKindEnum("kind").notNull().default("composio"),
+    appSlug: text("app_slug").notNull(), // e.g. slack, linear, github, gmail, custom-mcp
+    externalAccountId: text("external_account_id"), // Composio connectedAccountId
+    mcpEndpointUrl: text("mcp_endpoint_url"),
+    scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+    status: text("status").notNull().default("active"), // active | expired | revoked
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("tool_connections_org_app_idx").on(
+      table.organizationId,
+      table.appSlug,
+    ),
+    index("tool_connections_agent_idx").on(table.agentId),
+  ],
+);
+
+/**
+ * Maps inbound Composio webhook triggers (or AWS EventBridge rules) to the
+ * exact agent/routine that should wake up when external events fire.
+ */
+export const triggerSubscriptions = pgTable(
+  "trigger_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    toolConnectionId: text("tool_connection_id").references(
+      () => toolConnections.id,
+      { onDelete: "cascade" },
+    ),
+    targetAgentId: text("target_agent_id")
+      .notNull()
+      .references(() => agents.id, { onDelete: "cascade" }),
+    routineId: text("routine_id").references(() => routines.id, {
+      onDelete: "set null",
+    }),
+    externalTriggerId: text("external_trigger_id").notNull(), // Composio trigger instance ID
+    triggerType: text("trigger_type").notNull(), // e.g. SLACK_RECEIVE_MESSAGE, LINEAR_ISSUE_CREATED
+    filterConfig: jsonb("filter_config").$type<Record<string, unknown>>(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("trigger_subs_external_uniq").on(table.externalTriggerId),
+    index("trigger_subs_agent_idx").on(table.targetAgentId),
+  ],
+);
+
+/**
+ * Canonical registry of portable Eve/Hermes-style `.md` skills stored in Cloudflare R2.
+ * Org & team skills mount read-only (`/home/agent/skills-ro/`); agent skills are writable.
+ */
+export const skills = pgTable(
+  "skills",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    scope: skillScopeEnum("scope").notNull().default("agent"),
+    teamId: text("team_id").references(() => team.id, { onDelete: "cascade" }),
+    agentId: text("agent_id").references(() => agents.id, {
+      onDelete: "cascade",
+    }),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    version: integer("version").notNull().default(1),
+    r2Key: text("r2_key").notNull(),
+    readOnly: boolean("read_only").notNull().default(false),
+    approvedByUserId: text("approved_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("skills_org_scope_idx").on(table.organizationId, table.scope),
+    index("skills_team_idx").on(table.teamId),
+    index("skills_agent_idx").on(table.agentId),
+  ],
+);
+
+/**
+ * Append-only enterprise B2B audit trail (grant edits, approvals, SSO/SCIM, daemon revocations).
+ */
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    actorUserId: text("actor_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    actorAgentId: text("actor_agent_id").references(() => agents.id, {
+      onDelete: "set null",
+    }),
+    action: text("action").notNull(), // e.g. grant.created, approval.approved, daemon.revoked, scim.user_deprovisioned
+    resourceType: text("resource_type").notNull(),
+    resourceId: text("resource_id").notNull(),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("audit_logs_org_time_idx").on(table.organizationId, table.createdAt),
+    index("audit_logs_resource_idx").on(table.resourceType, table.resourceId),
   ],
 );
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   ChatMessageRecordSchema,
+  MAX_DELEGATION_HOP_DEPTH,
   MemoryBoundarySchema,
   MeshFrameSchema,
+  PeerAskFrameSchema,
   TeamKindSchema,
   createDefaultAgentHomeManifest,
 } from "./index.js";
@@ -39,6 +41,18 @@ describe("@agent-mesh/shared", () => {
       createdAt: 1765310000000,
     });
     expect(msg.role).toBe("peer_agent");
+  });
+
+  it("rejects peer delegations that exceed MAX_DELEGATION_HOP_DEPTH", () => {
+    const res = PeerAskFrameSchema.safeParse({
+      type: "peer.ask",
+      correlationId: "corr_loop",
+      fromAgentId: "agent_a",
+      toAgentId: "agent_b",
+      hopDepth: MAX_DELEGATION_HOP_DEPTH + 1,
+      question: "Infinite loop test",
+    });
+    expect(res.success).toBe(false);
   });
 
   it("creates an Eve-style portable agent home manifest with network MCP", () => {

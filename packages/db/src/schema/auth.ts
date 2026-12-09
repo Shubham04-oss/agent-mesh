@@ -5,9 +5,10 @@ import {
   text,
   timestamp,
 } from "drizzle-orm/pg-core";
+import { orchestrationModeEnum, teamKindEnum } from "./enums";
 
 /**
- * Better Auth core + Organizations/Teams + Enterprise OIDC/WorkOS-ready schema.
+ * Better Auth core + Organizations/Teams/Invitations + Enterprise OIDC/WorkOS-ready schema.
  * Lives in AWS RDS/Aurora Postgres (pooled via Cloudflare Hyperdrive).
  */
 export const user = pgTable("user", {
@@ -111,8 +112,10 @@ export const team = pgTable(
      * - `hybrid`: humans + specialist bots collaborating together
      * - `agentic`: pure autonomous bot squad supervised by an org/owner
      */
-    kind: text("kind").notNull().default("human"), // human | hybrid | agentic
-    orchestrationMode: text("orchestration_mode").notNull().default("peer_mesh"), // peer_mesh | coordinator
+    kind: teamKindEnum("kind").notNull().default("human"),
+    orchestrationMode: orchestrationModeEnum("orchestration_mode")
+      .notNull()
+      .default("peer_mesh"),
     leadAgentId: text("lead_agent_id"),
     /** Shared read-only skills/runbooks in R2 mounted into `/home/agent/skills-ro/<slug>/`. */
     r2SkillsPrefix: text("r2_skills_prefix"),
@@ -136,6 +139,28 @@ export const teamMember = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [index("team_member_pair_idx").on(table.teamId, table.userId)],
+);
+
+export const invitation = pgTable(
+  "invitation",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    role: text("role").notNull().default("member"),
+    teamId: text("team_id").references(() => team.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("pending"), // pending | accepted | rejected | canceled
+    expiresAt: timestamp("expires_at").notNull(),
+    inviterId: text("inviter_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    index("invitation_org_email_idx").on(table.organizationId, table.email),
+  ],
 );
 
 export const ssoProvider = pgTable("sso_provider", {

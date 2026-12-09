@@ -190,6 +190,8 @@ export default {
         taskId: `trig_${event.receivedAt}_${message.id}`,
         threadId: `trig_thread_${event.targetAgentId}`,
         agentId: event.targetAgentId,
+        hopDepth: 0,
+        idempotencyKey: `queue_${message.id}`,
         prompt: `[Trigger ${event.source}:${event.eventType}]\n${JSON.stringify(event.payload, null, 2)}`,
         provider: "claude",
       });

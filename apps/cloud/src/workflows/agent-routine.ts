@@ -41,6 +41,8 @@ export class AgentRoutineWorkflow extends WorkflowEntrypoint<
         taskId: `routine_${routineId}_${Date.now()}`,
         threadId: `routine_thread_${routineId}`,
         agentId,
+        hopDepth: 0,
+        idempotencyKey: `routine_${routineId}_${event.instanceId}`,
         prompt,
         provider: provider ?? "claude",
       };

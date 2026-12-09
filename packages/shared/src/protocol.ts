@@ -78,12 +78,18 @@ export const DaemonHelloFrameSchema = z.object({
   timestamp: z.number(),
 });
 
+export const MAX_DELEGATION_HOP_DEPTH = 5;
+
 export const TaskDispatchFrameSchema = z.object({
   type: z.literal("task.dispatch"),
   taskId: z.string().min(1),
   threadId: z.string().min(1),
   agentId: z.string().min(1),
   fromAgentId: z.string().nullable().optional(),
+  parentTaskId: z.string().optional(),
+  rootTaskId: z.string().optional(),
+  hopDepth: z.number().int().min(0).max(MAX_DELEGATION_HOP_DEPTH).default(0),
+  idempotencyKey: z.string().optional(),
   prompt: z.string().min(1),
   provider: z.enum(["claude", "codex", "gemini", "mastra"]).default("claude"),
   model: z.string().optional(),
@@ -119,6 +125,9 @@ export const PeerAskFrameSchema = z.object({
   correlationId: z.string().min(1),
   fromAgentId: z.string().min(1),
   toAgentId: z.string().min(1),
+  parentTaskId: z.string().optional(),
+  rootTaskId: z.string().optional(),
+  hopDepth: z.number().int().min(0).max(MAX_DELEGATION_HOP_DEPTH).default(0),
   question: z.string().min(1),
   context: z.string().optional(),
   timeoutSeconds: z.number().int().positive().default(300),

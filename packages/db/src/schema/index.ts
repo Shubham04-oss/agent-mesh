@@ -1,2 +1,3 @@
-export * from "./auth.js";
-export * from "./mesh.js";
+export * from "./enums";
+export * from "./auth";
+export * from "./mesh";

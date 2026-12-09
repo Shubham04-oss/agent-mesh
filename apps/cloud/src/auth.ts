@@ -31,6 +31,7 @@ export function createAuth(env: Env) {
         member: schema.member,
         team: schema.team,
         teamMember: schema.teamMember,
+        invitation: schema.invitation,
       },
     }),
     emailAndPassword: {
