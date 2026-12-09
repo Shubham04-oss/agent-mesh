@@ -287,6 +287,22 @@ export class AgentActorDO extends DurableObject<Env> {
     return { delivered: false, queued: true };
   }
 
+  /** Composio tool-router session id for this agent (the Worker holds the project key, not the DO). */
+  async getComposioSessionId(): Promise<string | null> {
+    return (
+      this.sql
+        .exec<{ value: string }>("SELECT value FROM agent_meta WHERE key = 'composio_session_id'")
+        .toArray()[0]?.value ?? null
+    );
+  }
+
+  async setComposioSessionId(sessionId: string): Promise<void> {
+    this.sql.exec(
+      "INSERT OR REPLACE INTO agent_meta (key, value) VALUES ('composio_session_id', ?)",
+      sessionId,
+    );
+  }
+
   async scheduleNextAlarm(runAtMs: number): Promise<void> {
     await this.ctx.storage.setAlarm(runAtMs);
   }

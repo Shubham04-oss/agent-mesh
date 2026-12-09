@@ -5,8 +5,12 @@ export interface TriggerQueueMessage {
   source: "composio" | "routine" | "aws_eventbridge" | "manual";
   organizationId: string;
   targetAgentId: string;
+  routineId?: string;
   eventType: string;
+  toolkitSlug?: string;
   payload: Record<string, unknown>;
+  // Stable across producer retries (e.g. composio_<webhook-id>); dedupes in AgentActorDO.
+  idempotencyKey?: string;
   receivedAt: number;
 }
 

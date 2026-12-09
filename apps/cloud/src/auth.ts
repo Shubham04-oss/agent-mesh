@@ -12,7 +12,7 @@ import type { Env } from "./env.js";
 export function createDbFromEnv(env: Env) {
   const connectionString = env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error("Missing HYPERDRIVE binding or DATABASE_URL for Better Auth");
+    throw new Error("Missing HYPERDRIVE binding or DATABASE_URL");
   }
   return createDb(connectionString);
 }
