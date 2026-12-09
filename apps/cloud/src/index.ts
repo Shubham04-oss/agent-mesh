@@ -69,6 +69,40 @@ app.get("/api/agents/:agentId/status", async (c) => {
   return c.json(await res.json());
 });
 
+// List hot thread sessions stored in this agent's Durable Object SQLite
+app.get("/api/agents/:agentId/threads", async (c) => {
+  const agentId = c.req.param("agentId");
+  const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
+  const stub = c.env.AGENT_ACTOR.get(actorId);
+  const res = await stub.fetch("https://agent-actor/threads");
+  return c.json(await res.json());
+});
+
+// Read hot chat messages & tool streams for a thread directly from Durable Object SQLite
+app.get("/api/agents/:agentId/threads/:threadId/messages", async (c) => {
+  const agentId = c.req.param("agentId");
+  const threadId = c.req.param("threadId");
+  const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
+  const stub = c.env.AGENT_ACTOR.get(actorId);
+  const res = await stub.fetch(
+    `https://agent-actor/threads/${encodeURIComponent(threadId)}/messages`,
+  );
+  return c.json(await res.json());
+});
+
+// Cold-archive an inactive thread from Durable Object SQLite to Cloudflare R2
+app.post("/api/agents/:agentId/threads/:threadId/archive", async (c) => {
+  const agentId = c.req.param("agentId");
+  const threadId = c.req.param("threadId");
+  const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
+  const stub = c.env.AGENT_ACTOR.get(actorId);
+  const res = await stub.fetch(
+    `https://agent-actor/threads/${encodeURIComponent(threadId)}/archive?agentId=${encodeURIComponent(agentId)}`,
+    { method: "POST" },
+  );
+  return c.json(await res.json());
+});
+
 // Dispatch a task to an agent (online local BYOS daemon or offline durable inbox)
 app.post("/api/agents/:agentId/tasks", async (c) => {
   const agentId = c.req.param("agentId");

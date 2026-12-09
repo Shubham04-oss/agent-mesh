@@ -25,13 +25,49 @@ export const TaskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
+export const TeamKindSchema = z.enum(["human", "hybrid", "agentic"]);
+export type TeamKind = z.infer<typeof TeamKindSchema>;
+
+export const OrchestrationModeSchema = z.enum(["peer_mesh", "coordinator"]);
+export type OrchestrationMode = z.infer<typeof OrchestrationModeSchema>;
+
+export const GrantSubjectTypeSchema = z.enum(["agent", "user", "team"]);
+export type GrantSubjectType = z.infer<typeof GrantSubjectTypeSchema>;
+
+export const GrantTargetTypeSchema = z.enum(["agent", "team"]);
+export type GrantTargetType = z.infer<typeof GrantTargetTypeSchema>;
+
+export const MemoryBoundarySchema = z.enum(["none", "work_only", "team_shared"]);
+export type MemoryBoundary = z.infer<typeof MemoryBoundarySchema>;
+
+export const ApprovalPolicySchema = z.enum([
+  "never",
+  "external_actions",
+  "always",
+]);
+export type ApprovalPolicy = z.infer<typeof ApprovalPolicySchema>;
+
 export const GrantScopeSchema = z.enum([
   "ask",
   "delegate",
   "read_status",
   "trigger_routine",
+  "view_threads",
 ]);
 export type GrantScope = z.infer<typeof GrantScopeSchema>;
+
+export const ChatMessageRecordSchema = z.object({
+  id: z.string(),
+  threadId: z.string(),
+  taskId: z.string().nullable(),
+  role: z.enum(["user", "assistant", "peer_agent", "tool", "system"]),
+  senderAgentId: z.string().nullable(),
+  kind: z.enum(["text", "tool_call", "tool_result", "status", "error"]),
+  content: z.string(),
+  toolName: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type ChatMessageRecord = z.infer<typeof ChatMessageRecordSchema>;
 
 export const DaemonHelloFrameSchema = z.object({
   type: z.literal("daemon.hello"),
@@ -57,20 +93,24 @@ export const TaskDispatchFrameSchema = z.object({
 export const TaskStreamFrameSchema = z.object({
   type: z.literal("task.stream"),
   taskId: z.string().min(1),
+  threadId: z.string().optional(),
   agentId: z.string().min(1),
   kind: z.enum(["text", "tool_call", "tool_result", "status", "error"]),
   content: z.string(),
   toolName: z.string().optional(),
+  providerSessionId: z.string().optional(),
   timestamp: z.number(),
 });
 
 export const TaskResultFrameSchema = z.object({
   type: z.literal("task.result"),
   taskId: z.string().min(1),
+  threadId: z.string().optional(),
   agentId: z.string().min(1),
   status: z.enum(["completed", "failed", "cancelled"]),
   output: z.string(),
   error: z.string().optional(),
+  providerSessionId: z.string().optional(),
   timestamp: z.number(),
 });
 

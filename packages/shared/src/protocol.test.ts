@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  ChatMessageRecordSchema,
+  MemoryBoundarySchema,
   MeshFrameSchema,
+  TeamKindSchema,
   createDefaultAgentHomeManifest,
 } from "./index.js";
 
@@ -19,6 +22,23 @@ describe("@agent-mesh/shared", () => {
     if (parsed.type === "task.dispatch") {
       expect(parsed.provider).toBe("claude");
     }
+  });
+
+  it("validates unified team kinds, memory boundaries, and DO chat records", () => {
+    expect(TeamKindSchema.parse("agentic")).toBe("agentic");
+    expect(MemoryBoundarySchema.parse("work_only")).toBe("work_only");
+    const msg = ChatMessageRecordSchema.parse({
+      id: "msg_1",
+      threadId: "thread_1",
+      taskId: "task_1",
+      role: "peer_agent",
+      senderAgentId: "agent_bob",
+      kind: "text",
+      content: "API schema is green on main.",
+      toolName: null,
+      createdAt: 1765310000000,
+    });
+    expect(msg.role).toBe("peer_agent");
   });
 
   it("creates an Eve-style portable agent home manifest with network MCP", () => {

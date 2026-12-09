@@ -101,13 +101,41 @@ export const team = pgTable(
   {
     id: text("id").primaryKey(),
     name: text("name").notNull(),
+    slug: text("slug"),
     organizationId: text("organization_id")
       .notNull()
       .references(() => organization.id, { onDelete: "cascade" }),
+    /**
+     * Unified team model:
+     * - `human`: people-only team (e.g. Founders, Engineering)
+     * - `hybrid`: humans + specialist bots collaborating together
+     * - `agentic`: pure autonomous bot squad supervised by an org/owner
+     */
+    kind: text("kind").notNull().default("human"), // human | hybrid | agentic
+    orchestrationMode: text("orchestration_mode").notNull().default("peer_mesh"), // peer_mesh | coordinator
+    leadAgentId: text("lead_agent_id"),
+    /** Shared read-only skills/runbooks in R2 mounted into `/home/agent/skills-ro/<slug>/`. */
+    r2SkillsPrefix: text("r2_skills_prefix"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
   (table) => [index("team_org_idx").on(table.organizationId)],
+);
+
+export const teamMember = pgTable(
+  "team_member",
+  {
+    id: text("id").primaryKey(),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => team.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("member"), // lead | supervisor | member
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [index("team_member_pair_idx").on(table.teamId, table.userId)],
 );
 
 export const ssoProvider = pgTable("sso_provider", {

@@ -146,6 +146,7 @@ export class CloudRelayClient {
       this.sendFrame({
         type: "task.result",
         taskId: task.taskId,
+        threadId: task.threadId,
         agentId: task.agentId,
         status: result.exitCode === 0 ? "completed" : "failed",
         output: result.stdout.trim(),
@@ -156,6 +157,7 @@ export class CloudRelayClient {
       this.sendFrame({
         type: "task.result",
         taskId: task.taskId,
+        threadId: task.threadId,
         agentId: task.agentId,
         status: "failed",
         output: "",

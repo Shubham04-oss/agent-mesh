@@ -30,6 +30,7 @@ export function createAuth(env: Env) {
         organization: schema.organization,
         member: schema.member,
         team: schema.team,
+        teamMember: schema.teamMember,
       },
     }),
     emailAndPassword: {
