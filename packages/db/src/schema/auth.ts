@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -35,6 +36,7 @@ export const session = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     activeOrganizationId: text("active_organization_id"),
+    activeTeamId: text("active_team_id"),
   },
   (table) => [index("session_user_id_idx").on(table.userId)],
 );
@@ -119,6 +121,7 @@ export const team = pgTable(
     leadAgentId: text("lead_agent_id"),
     /** Shared read-only skills/runbooks in R2 mounted into `/home/agent/skills-ro/<slug>/`. */
     r2SkillsPrefix: text("r2_skills_prefix"),
+    memberCount: integer("member_count").notNull().default(0),
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
   },
@@ -136,6 +139,7 @@ export const teamMember = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     role: text("role").notNull().default("member"), // lead | supervisor | member
+    membershipKey: text("membership_key"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [index("team_member_pair_idx").on(table.teamId, table.userId)],

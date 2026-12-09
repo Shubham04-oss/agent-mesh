@@ -20,7 +20,7 @@ import { AgentRoutineWorkflow } from "./workflows/agent-routine.js";
 
 const app = new Hono<{
   Bindings: Env;
-  Variables: { organizationId: string | null };
+  Variables: { organizationId: string | null; userId: string | null };
 }>();
 
 app.use(
@@ -37,10 +37,19 @@ function parseOrigins(value: string | undefined): string[] {
   return (value ?? "").split(",").map((o) => o.trim()).filter(Boolean);
 }
 
-async function getSessionOrgId(env: Env, headers: Headers) {
+async function getSessionContext(env: Env, headers: Headers) {
   const session = await withDb(env, (db) => createAuth(env, db).api.getSession({ headers }));
   if (!session) return undefined;
-  return session.session.activeOrganizationId ?? null;
+  return {
+    userId: session.user.id,
+    organizationId: session.session.activeOrganizationId ?? null,
+  };
+}
+
+async function getSessionOrgId(env: Env, headers: Headers) {
+  const ctx = await getSessionContext(env, headers);
+  if (!ctx) return undefined;
+  return ctx.organizationId;
 }
 
 /** Returns the agent's organizationId, or undefined if the agent does not exist. */
@@ -94,11 +103,12 @@ app.use("/api/*", async (c, next) => {
   if (path.startsWith("/api/auth/") || path === "/api/composio/webhooks") {
     return next();
   }
-  const organizationId = await getSessionOrgId(c.env, c.req.raw.headers);
-  if (organizationId === undefined) {
+  const sessionCtx = await getSessionContext(c.env, c.req.raw.headers);
+  if (sessionCtx === undefined) {
     return c.json({ error: "Unauthorized" }, 401);
   }
-  c.set("organizationId", organizationId);
+  c.set("organizationId", sessionCtx.organizationId);
+  c.set("userId", sessionCtx.userId);
   return next();
 });
 
@@ -158,6 +168,56 @@ app.get("/ws/agent/:agentId", async (c) => {
   const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
   const stub = c.env.AGENT_ACTOR.get(actorId);
   return stub.fetch(new Request(url, c.req.raw));
+});
+
+// List all agents, teams, and peer grants for the session's active organization
+app.get("/api/agents", async (c) => {
+  const organizationId = c.get("organizationId");
+  if (!organizationId) {
+    return c.json({ error: "No active organization" }, 403);
+  }
+
+  const data = await withDb(c.env, async (db) => {
+    const [agentRows, grantRows, teamRows] = await Promise.all([
+      db.query.agents.findMany({
+        where: (a, { eq }) => eq(a.organizationId, organizationId),
+      }),
+      db.query.agentGrants.findMany({
+        where: (g, { eq }) => eq(g.organizationId, organizationId),
+      }),
+      db.query.team.findMany({
+        where: (t, { eq }) => eq(t.organizationId, organizationId),
+      }),
+    ]);
+    return { agents: agentRows, grants: grantRows, teams: teamRows };
+  });
+
+  return c.json({ organizationId, ...data });
+});
+
+// Dev-only convenience: enrolls the signed-in user into the seeded `org-demo` playground org.
+app.post("/api/dev/join-demo-org", async (c) => {
+  if (c.env.ENVIRONMENT !== "development") {
+    return c.json({ error: "Not found" }, 404);
+  }
+  const userId = c.get("userId");
+  if (!userId) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  await withDb(c.env, async (db) => {
+    await db
+      .insert(schema.member)
+      .values({
+        id: `mem_demo_${userId}`,
+        organizationId: "org-demo",
+        userId,
+        role: "owner",
+      })
+      .onConflictDoNothing();
+  });
+
+  return c.json({ ok: true, organizationId: "org-demo" });
 });
 
 // Live status of an agent's Durable Object + connected local BYOS daemon

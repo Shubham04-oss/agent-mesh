@@ -14,7 +14,7 @@
     "@agent-mesh/shared": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "hono": "^5.0.0",
-    "ws": "^8.23.1"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2"
