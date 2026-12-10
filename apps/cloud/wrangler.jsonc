@@ -29,14 +29,22 @@
       "new_sqlite_classes": ["AgentSandbox"]
     }
   ],
-  // One sandbox container per agent, started by AgentSandbox via ctx.container (see README "Agent tool backends").
+  // One Linux sandbox per agent. AgentSandbox starts the Cloudflare-managed `cloudflare/debian-trixie`
+  // image itself (durable_object scheduling policy, public beta), so there is no Dockerfile to build.
   "containers": [
     {
       "class_name": "AgentSandbox",
-      "scheduling_policy": "durable_object",
-      "images": {
-        "sandbox": { "dockerfile": "./sandbox/Dockerfile" }
-      }
+      "scheduling_policy": "durable_object"
+    }
+  ],
+  // Local dev runs without Docker; set to true (with Docker running) to test the Linux sandbox locally.
+  "dev": {
+    "enable_containers": false
+  },
+  // Dynamic Workers for runCodeTool (model-written JavaScript, no network, no env).
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
     }
   ],
   // Workers AI embeddings (always called with gateway: { id: CF_AI_GATEWAY_ID }).

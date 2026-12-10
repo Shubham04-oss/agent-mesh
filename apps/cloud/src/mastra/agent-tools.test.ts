@@ -6,6 +6,7 @@ import {
   MEMORY_EMBEDDING_MODEL,
   recallTool,
   rememberTool,
+  runCodeTool,
   sandboxExecTool,
   sandboxReadFileTool,
   sandboxWriteFileTool,
@@ -18,22 +19,6 @@ vi.mock("cloudflare:workers", () => ({
       public ctx: unknown,
       public env: unknown,
     ) {}
-  },
-}));
-
-const filesCalls: Array<{ op: string; args: unknown[] }> = [];
-vi.mock("@cloudflare/sandbox", () => ({
-  Files: class {
-    async mkdir(...args: unknown[]) {
-      filesCalls.push({ op: "mkdir", args });
-    }
-    async writeFile(...args: unknown[]) {
-      filesCalls.push({ op: "writeFile", args });
-    }
-    async readFile(...args: unknown[]) {
-      filesCalls.push({ op: "readFile", args });
-      return new Response("print('hi')");
-    }
   },
 }));
 
@@ -135,17 +120,19 @@ describe("sandbox tools", () => {
 });
 
 describe("AgentSandbox Durable Object", () => {
-  function fakeContainer() {
+  function fakeContainer(initiallyRunning = false) {
     const calls: Array<{ op: string; args: unknown[] }> = [];
-    let running = false;
+    let running = initiallyRunning;
     const container = {
       get running() {
         return running;
       },
-      images: { sandbox: "registry.cloudflare.com/acct/sandbox@sha256:abc" },
       start: (...args: unknown[]) => {
         calls.push({ op: "start", args });
         running = true;
+      },
+      setInactivityTimeout: async (...args: unknown[]) => {
+        calls.push({ op: "setInactivityTimeout", args });
       },
       exec: async (...args: unknown[]) => {
         calls.push({ op: "exec", args });
@@ -161,30 +148,104 @@ describe("AgentSandbox Durable Object", () => {
         };
       },
     };
-    return { container, calls };
+    const state = {
+      container,
+      blockConcurrencyWhile: async (fn: () => Promise<unknown>) => fn(),
+    };
+    return { state, calls };
   }
 
-  it("starts the container without env or internet, caps output, and passes no secrets", async () => {
-    const { AgentSandbox, SANDBOX_MAX_OUTPUT_BYTES } = await import("../durable-objects/agent-sandbox.js");
-    const { container, calls } = fakeContainer();
-    const env = baseEnv();
-    const sandbox = new AgentSandbox({ container } as never, env);
+  it("starts the managed image with no env and no internet, keeps it alive, and caps output", async () => {
+    const mod = await import("../durable-objects/agent-sandbox.js");
+    const { state, calls } = fakeContainer();
+    const sandbox = new mod.AgentSandbox(state as never, baseEnv());
 
-    const result = await sandbox.exec("cat big.txt", 999_999);
-    expect(result.exitCode).toBe(0);
-    expect(result.truncated).toBe(true);
-    expect(result.output.length).toBe(SANDBOX_MAX_OUTPUT_BYTES);
-    await sandbox.writeFile("dir/main.py", "print(1)");
+    const result = await sandbox.exec("yes | head -c 40000", 999);
+    expect(result).toMatchObject({ exitCode: 0, truncated: true, timedOut: false });
+    expect(result.output.length).toBe(mod.SANDBOX_MAX_OUTPUT_BYTES);
+    await sandbox.writeFile("dir/main.js", "console.log(1)");
 
-    const start = calls.find((c) => c.op === "start")!.args[0] as Record<string, unknown>;
-    expect(start).toEqual({ image: container.images.sandbox, enableInternet: false });
-    const execOpts = calls.find((c) => c.op === "exec")!.args[1] as Record<string, unknown>;
-    expect(execOpts.env).toBeUndefined();
+    const start = calls.find((c) => c.op === "start")!.args[0];
+    expect(start).toEqual({
+      image: "cloudflare/debian-trixie",
+      entrypoint: ["sleep", "infinity"],
+      enableInternet: false,
+    });
+    expect(calls.filter((c) => c.op === "start")).toHaveLength(1);
+    expect(calls.find((c) => c.op === "setInactivityTimeout")!.args).toEqual([
+      mod.SANDBOX_INACTIVITY_TIMEOUT_MS,
+    ]);
 
-    const everything = JSON.stringify([calls, filesCalls]);
-    for (const secret of Object.values(SECRETS)) {
-      expect(everything).not.toContain(secret);
-    }
+    const execs = calls.filter((c) => c.op === "exec");
+    // Commands run under `timeout`, clamped to the 60 s maximum, so child processes stop too.
+    expect(execs[1]!.args[0]).toEqual(["timeout", "--kill-after=5", "60", "bash", "-c", "yes | head -c 40000"]);
+    // The file path is an argument, never part of the shell script.
+    expect(execs[2]!.args[0]).toEqual([
+      "sh",
+      "-c",
+      'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"',
+      "sh",
+      "dir/main.js",
+    ]);
+    for (const e of execs) expect((e.args[1] as Record<string, unknown> | undefined)?.env).toBeUndefined();
+  });
+
+  it("sets the inactivity timeout again when a restarted Durable Object finds the container running", async () => {
+    const { AgentSandbox } = await import("../durable-objects/agent-sandbox.js");
+    const { state, calls } = fakeContainer(true);
+    new AgentSandbox(state as never, baseEnv());
+    await Promise.resolve();
+    expect(calls.map((c) => c.op)).toEqual(["setInactivityTimeout"]);
+  });
+
+  it("never passes a Worker secret into the container", async () => {
+    const { AgentSandbox } = await import("../durable-objects/agent-sandbox.js");
+    const { state, calls } = fakeContainer();
+    const sandbox = new AgentSandbox(state as never, baseEnv());
+    await sandbox.exec("env", 5);
+    await sandbox.writeFile("a.txt", "hello");
+    await sandbox.readFile("a.txt");
+    const everything = JSON.stringify(calls);
+    for (const secret of Object.values(SECRETS)) expect(everything).not.toContain(secret);
+  });
+});
+
+describe("runCode tool (Dynamic Worker)", () => {
+  function fakeLoader(run: () => Promise<unknown>) {
+    const load = vi.fn((_code: Record<string, unknown>) => ({ getEntrypoint: () => ({ run }) }));
+    return { loader: { load } as unknown as Env["LOADER"], load };
+  }
+
+  it("loads the code with no env, no network, and a CPU limit, and returns the result", async () => {
+    const { loader, load } = fakeLoader(async () => ({ result: "42", logs: ["hi"] }));
+    const res = await runCodeTool.execute!({ code: "console.log('hi'); return 6 * 7;" }, ctx(baseEnv({ LOADER: loader })));
+    expect(res).toEqual({ ok: true, result: "42", logs: ["hi"], truncated: false });
+
+    const code = load.mock.calls[0]![0];
+    expect(code.globalOutbound).toBeNull();
+    expect(code.env).toBeUndefined();
+    expect(code.limits).toEqual({ cpuMs: 1000 });
+    expect((code.modules as Record<string, string>)["code.js"]).toContain("return 6 * 7;");
+    expect(JSON.stringify(code)).not.toContain(SECRETS.ANTHROPIC_API_KEY);
+  });
+
+  it("returns errors from the code as a failed result", async () => {
+    const { loader } = fakeLoader(async () => {
+      throw new Error("ReferenceError: x is not defined");
+    });
+    const res = await runCodeTool.execute!({ code: "return x" }, ctx(baseEnv({ LOADER: loader })));
+    expect(res).toEqual({ ok: false, error: "ReferenceError: x is not defined" });
+  });
+
+  it("refuses teammate requests and reports 'not configured' without the binding", async () => {
+    const { loader, load } = fakeLoader(async () => ({ logs: [] }));
+    const peer = await runCodeTool.execute!({ code: "return 1" }, ctx(baseEnv({ LOADER: loader }), { hopDepth: 1 }));
+    expect(peer).toMatchObject({ ok: false, error: expect.stringMatching(/owner/) });
+    expect(load).not.toHaveBeenCalled();
+    expect(await runCodeTool.execute!({ code: "return 1" }, ctx(baseEnv()))).toEqual({
+      ok: false,
+      error: "Code runner (LOADER) is not configured",
+    });
   });
 });
 

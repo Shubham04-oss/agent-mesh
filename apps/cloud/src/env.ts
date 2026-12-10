@@ -50,8 +50,10 @@ export interface Env {
   AGENT_STORAGE: R2Bucket;
 
   // Optional agent tool backends; each tool reports "... is not configured" when its binding is absent.
-  /** One Container-backed sandbox per agent (Cloudflare Containers + @cloudflare/sandbox). */
+  /** One Linux sandbox (Cloudflare Container) per agent. */
   AGENT_SANDBOX?: DurableObjectNamespace<AgentSandbox>;
+  /** Worker Loader: runs model-written JavaScript in throwaway Dynamic Workers. */
+  LOADER?: WorkerLoader;
   /** Workers AI, used for embeddings through the `mandate` AI Gateway. */
   AI?: Ai;
   /** Vectorize index for per-agent vector memory (namespace = agentId). */

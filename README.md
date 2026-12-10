@@ -37,17 +37,20 @@ pnpm dev:daemon  # Local BYOS daemon + credential proxy on http://localhost:4789
 pnpm dev:web     # Control-plane dashboard on http://localhost:5173
 ```
 
-## Agent tool backends (sandbox, vector memory, document search)
+## Agent tool backends (code, sandbox, vector memory, document search)
 
-The personal cloud agent (`apps/cloud/src/mastra/tools.ts`) has three optional tool groups. Each tool returns `{ ok: false, error: "... is not configured" }` when its binding is missing, so local dev works without them. Use your own resource names if you change the placeholders in `apps/cloud/wrangler.jsonc`; never commit account IDs or tokens.
+The personal cloud agent (`apps/cloud/src/mastra/tools.ts`) has four optional tool groups. Each tool returns `{ ok: false, error: "... is not configured" }` when its binding is missing. Sandboxes, Dynamic Workers and Containers need the **Workers Paid** plan. Use your own resource names if you change the placeholders in `apps/cloud/wrangler.jsonc`, and never commit account IDs or tokens.
 
-1. **Sandbox** (`sandboxExecTool`, `sandboxReadFileTool`, `sandboxWriteFileTool`): Cloudflare Containers (Workers Paid plan) + `@cloudflare/sandbox`. One `AgentSandbox` Durable Object, and so one container, per `agentId`, built from `apps/cloud/sandbox/Dockerfile` (python3 and node, no internet, no env vars). `wrangler deploy` builds and pushes the image, so it needs Docker. The `v2` migration creates the `AgentSandbox` class.
-2. **Vector memory** (`rememberTool`, `recallTool`): Workers AI `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions), always called with `gateway: { id: CF_AI_GATEWAY_ID }` (`mandate`), and Vectorize with one namespace per agent:
+`pnpm dev:cloud` runs `wrangler dev --local`, which needs neither Docker nor a Cloudflare login. Locally, `runCodeTool` works, the Linux sandbox is off (`dev.enable_containers: false`; set it to `true` with Docker running to try it), and Workers AI, Vectorize and AI Search report "not configured" or unsupported.
+
+1. **Code** (`runCodeTool`): runs model-written JavaScript in a throwaway [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) (`worker_loaders` binding `LOADER`). The Dynamic Worker gets no `env`, has no network (`globalOutbound: null`), is limited to 1 s of CPU, and the tool gives up after 10 s. Nothing to provision.
+2. **Linux sandbox** (`sandboxExecTool`, `sandboxReadFileTool`, `sandboxWriteFileTool`): one `AgentSandbox` Durable Object, and so one container, per `agentId`. It starts the Cloudflare-managed `cloudflare/debian-trixie` image (Node.js 24) with no env and no internet, so there is no Dockerfile and `wrangler deploy` does not need Docker. Commands run under `timeout`. Files in `/workspace` last while the agent keeps working: the container stops about 10 minutes after the last call, and an idle container is billed until then. The `v2` migration creates the class. Containers with the `durable_object` scheduling policy are in public beta.
+3. **Vector memory** (`rememberTool`, `recallTool`): Workers AI `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions), always called with `gateway: { id: CF_AI_GATEWAY_ID }` (`mandate`), and Vectorize with one namespace per agent:
    ```bash
    cd apps/cloud
    npx wrangler vectorize create agent-mesh-memory --dimensions=1024 --metric=cosine
    ```
-3. **Document search** (`searchDocumentsTool`): an AI Search instance over the `agent-mesh-homes` R2 bucket. Each query is filtered to `agents/<agentId>/home/`. Indexing only `agents/` and excluding the thread archives is an extra safeguard:
+4. **Document search** (`searchDocumentsTool`): an AI Search instance over the `agent-mesh-homes` R2 bucket. Each query is filtered to `agents/<agentId>/home/`. Indexing only `agents/` and excluding the thread archives is an extra safeguard:
    ```bash
    npx wrangler ai-search create agent-mesh-homes-search --type r2 --source agent-mesh-homes \
      --prefix agents/ --exclude-items "agents/*/threads/**"

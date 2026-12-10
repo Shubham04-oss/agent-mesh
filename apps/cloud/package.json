@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --local",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -13,7 +13,6 @@
     "@agent-mesh/db": "workspace:*",
     "@agent-mesh/shared": "workspace:*",
     "@ai-sdk/anthropic": "^4.0.119",
-    "@cloudflare/sandbox": "1.0.3",
     "@composio/core": "^0.34.0",
     "@mastra/core": "^1.88.0",
     "better-auth": "^1.7.30",

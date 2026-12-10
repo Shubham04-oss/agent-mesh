@@ -564,7 +564,7 @@ const SANDBOX_OWNER_ONLY =
 export const sandboxExecTool = createTool({
   id: "sandbox-exec",
   description:
-    "Run a shell command in your private Linux sandbox (cwd /workspace, python3 and node available, no internet). To run code, write it with sandboxWriteFileTool and execute it (e.g. `python3 main.py`). Output is capped at 16 KB.",
+    "Run a bash command in your private Linux sandbox (Debian with Node.js 24, cwd /workspace, no internet). Use it when you need Linux tools or files that persist across calls; for a quick calculation prefer runCodeTool. Files are kept while you keep working (about 10 minutes idle). Output is capped at 16 KB.",
   inputSchema: z.object({
     command: z.string().min(1).max(4000).describe("Shell command, run with `sh -c`"),
     timeoutSeconds: z.number().int().min(1).max(60).default(30),
@@ -595,7 +595,7 @@ export const sandboxExecTool = createTool({
  */
 export const sandboxReadFileTool = createTool({
   id: "sandbox-read-file",
-  description: "Read a text file from /workspace in your private sandbox (first 16 KB).",
+  description: "Read a text file from /workspace in your private Linux sandbox (first 16 KB).",
   inputSchema: z.object({
     path: z.string().min(1).describe("Path relative to /workspace (e.g. out/result.csv)"),
   }),
@@ -625,7 +625,7 @@ export const sandboxReadFileTool = createTool({
  */
 export const sandboxWriteFileTool = createTool({
   id: "sandbox-write-file",
-  description: "Create or overwrite a text file under /workspace in your private sandbox (max 256 KB).",
+  description: "Create or overwrite a text file under /workspace in your private Linux sandbox (max 256 KB).",
   inputSchema: z.object({
     path: z.string().min(1).describe("Path relative to /workspace (e.g. main.py)"),
     content: z.string().max(256 * 1024),
@@ -645,6 +645,86 @@ export const sandboxWriteFileTool = createTool({
       return { ok: true, path: safePath };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+const RUN_CODE_TIMEOUT_MS = 10_000;
+const RUN_CODE_CPU_MS = 1_000;
+const RUN_CODE_MAX_OUTPUT_CHARS = 16 * 1024;
+
+/**
+ * Runs model-written JavaScript in a fresh Dynamic Worker: no env, no bindings, no network (owner turns only).
+ */
+export const runCodeTool = createTool({
+  id: "run-code",
+  description:
+    "Run JavaScript in an isolated sandbox with no network access and return its result. The code is the body of an async function: use `return` for the value you need; console.log output is captured. Best for calculations, parsing, and transforming data you pass in. Nothing persists between runs.",
+  inputSchema: z.object({
+    code: z.string().min(1).max(64 * 1024).describe("Body of an async JavaScript function"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    result: z.string().optional(),
+    logs: z.array(z.string()).optional(),
+    truncated: z.boolean().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ code }, { requestContext }) => {
+    const { env, hopDepth } = requireMeshContext(requestContext);
+    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.LOADER) return notConfigured("Code runner (LOADER)");
+
+    const worker = env.LOADER.load({
+      compatibilityDate: "2026-12-01",
+      mainModule: "code.js",
+      modules: {
+        "code.js": [
+          'import { WorkerEntrypoint } from "cloudflare:workers";',
+          "const format = (v) => (typeof v === 'string' ? v : JSON.stringify(v));",
+          "export class Code extends WorkerEntrypoint {",
+          "  async run() {",
+          "    const logs = [];",
+          "    const console = { log: (...v) => logs.push(v.map(format).join(' ')) };",
+          "    const result = await (async () => {",
+          code,
+          "    })();",
+          "    return { result: result === undefined ? undefined : format(result), logs };",
+          "  }",
+          "}",
+        ].join("\n"),
+      },
+      // No `env`: the code cannot reach any binding or secret. `null` makes fetch()/connect() throw.
+      globalOutbound: null,
+      limits: { cpuMs: RUN_CODE_CPU_MS },
+    });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const entry = worker.getEntrypoint("Code") as unknown as {
+        run(): Promise<{ result?: string; logs: string[] }>;
+      };
+      const out = await Promise.race([
+        entry.run(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Code did not finish within ${RUN_CODE_TIMEOUT_MS / 1000}s`)),
+            RUN_CODE_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      const result = out.result ?? "";
+      const logs = out.logs.join("\n");
+      return {
+        ok: true,
+        result: result.slice(0, RUN_CODE_MAX_OUTPUT_CHARS),
+        logs: logs ? logs.slice(0, RUN_CODE_MAX_OUTPUT_CHARS).split("\n") : [],
+        truncated: result.length > RUN_CODE_MAX_OUTPUT_CHARS || logs.length > RUN_CODE_MAX_OUTPUT_CHARS,
+      };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    } finally {
+      clearTimeout(timer);
     }
   },
 });
@@ -818,6 +898,7 @@ export const meshCloudTools = {
   listHomeFilesTool,
   readHomeFileTool,
   writeHomeFileTool,
+  runCodeTool,
   sandboxExecTool,
   sandboxReadFileTool,
   sandboxWriteFileTool,
