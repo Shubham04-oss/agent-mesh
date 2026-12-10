@@ -12,6 +12,10 @@
       {
         "name": "AGENT_ACTOR",
         "class_name": "AgentActorDO"
+      },
+      {
+        "name": "AGENT_SANDBOX",
+        "class_name": "AgentSandbox"
       }
     ]
   },
@@ -19,6 +23,38 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["AgentActorDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["AgentSandbox"]
+    }
+  ],
+  // One sandbox container per agent, started by AgentSandbox via ctx.container (see README "Agent tool backends").
+  "containers": [
+    {
+      "class_name": "AgentSandbox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "sandbox": { "dockerfile": "./sandbox/Dockerfile" }
+      }
+    }
+  ],
+  // Workers AI embeddings (always called with gateway: { id: CF_AI_GATEWAY_ID }).
+  "ai": {
+    "binding": "AI"
+  },
+  // Provision: wrangler vectorize create agent-mesh-memory --dimensions=1024 --metric=cosine
+  "vectorize": [
+    {
+      "binding": "MEMORY_INDEX",
+      "index_name": "agent-mesh-memory"
+    }
+  ],
+  // AI Search instance over the agent-mesh-homes R2 bucket (create it first; see README).
+  "ai_search": [
+    {
+      "binding": "HOME_SEARCH",
+      "instance_name": "agent-mesh-homes-search"
     }
   ],
   "workflows": [

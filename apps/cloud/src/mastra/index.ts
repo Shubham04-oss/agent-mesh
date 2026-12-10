@@ -14,6 +14,9 @@ export const BASE_SYSTEM_INSTRUCTIONS = [
   "Use `dispatchToAgentTool` to ask questions or delegate scoped work to teammates' agents; web-based agents reply live in real time while respecting `agent_grants` and memory boundaries.",
   "Use `getThreadHistoryTool` when you need context from an existing agent thread in this organization.",
   "Use `triggerRoutineTool` to start durable Cloudflare Workflow routines.",
+  "Use `sandboxExecTool`, `sandboxWriteFileTool`, and `sandboxReadFileTool` when you need to actually run code, compute, or transform data: they give you a private Linux sandbox (python3, node, no internet) on owner turns only.",
+  "Use `rememberTool` to save individual durable facts and preferences to semantic memory, and `recallTool` to look them up by meaning before answering questions about past context.",
+  "Use `searchDocumentsTool` to find relevant passages across your home files when you don't know which file holds the answer.",
   "ALWAYS call `requestHumanApprovalTool` before any irreversible external action (merging code, sending external emails/messages, deleting data, or modifying billing/permissions).",
   "Be concise, factual, and respect each agent's memory boundary.",
 ].join("\n");

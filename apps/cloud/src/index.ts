@@ -18,6 +18,7 @@ import {
   resolveAgentSession,
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
+import { AgentSandbox } from "./durable-objects/agent-sandbox.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
 import {
   ensureDefaultAgentHomeInR2,
@@ -873,7 +874,7 @@ app.all(
   },
 );
 
-export { AgentActorDO, AgentRoutineWorkflow };
+export { AgentActorDO, AgentRoutineWorkflow, AgentSandbox };
 
 export default {
   fetch: app.fetch,

@@ -3,9 +3,12 @@ import { z } from "zod";
 import { schema } from "@agent-mesh/db";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
 import { withDb } from "../auth.js";
+import type { Env } from "../env.js";
 import { requireMeshContext } from "./context.js";
 import {
+  agentHomePrefix,
   listAgentHomeFiles,
+  normalizeAgentHomePath,
   readAgentHomeFile,
   writeAgentHomeFile,
 } from "./home.js";
@@ -549,6 +552,263 @@ export const writeHomeFileTool = createTool({
   },
 });
 
+const notConfigured = (what: string) => ({ ok: false, error: `${what} is not configured` });
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+const SANDBOX_OWNER_ONLY =
+  "Sandbox denied: only the agent's owner can use its sandbox (incoming teammate requests cannot).";
+
+/**
+ * Runs a shell command inside this agent's own sandbox container (owner turns only).
+ */
+export const sandboxExecTool = createTool({
+  id: "sandbox-exec",
+  description:
+    "Run a shell command in your private Linux sandbox (cwd /workspace, python3 and node available, no internet). To run code, write it with sandboxWriteFileTool and execute it (e.g. `python3 main.py`). Output is capped at 16 KB.",
+  inputSchema: z.object({
+    command: z.string().min(1).max(4000).describe("Shell command, run with `sh -c`"),
+    timeoutSeconds: z.number().int().min(1).max(60).default(30),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    exitCode: z.number().nullable().optional(),
+    output: z.string().optional(),
+    truncated: z.boolean().optional(),
+    timedOut: z.boolean().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ command, timeoutSeconds }, { requestContext }) => {
+    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
+    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
+    try {
+      const result = await env.AGENT_SANDBOX.getByName(agentId).exec(command, timeoutSeconds * 1000);
+      return { ok: true, ...result };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Reads a file from /workspace in this agent's sandbox (owner turns only).
+ */
+export const sandboxReadFileTool = createTool({
+  id: "sandbox-read-file",
+  description: "Read a text file from /workspace in your private sandbox (first 16 KB).",
+  inputSchema: z.object({
+    path: z.string().min(1).describe("Path relative to /workspace (e.g. out/result.csv)"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    path: z.string().optional(),
+    content: z.string().optional(),
+    truncated: z.boolean().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ path }, { requestContext }) => {
+    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
+    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
+    try {
+      const safePath = normalizeAgentHomePath(path);
+      const result = await env.AGENT_SANDBOX.getByName(agentId).readFile(safePath);
+      return { ok: true, path: safePath, ...result };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Writes a file into /workspace in this agent's sandbox (owner turns only).
+ */
+export const sandboxWriteFileTool = createTool({
+  id: "sandbox-write-file",
+  description: "Create or overwrite a text file under /workspace in your private sandbox (max 256 KB).",
+  inputSchema: z.object({
+    path: z.string().min(1).describe("Path relative to /workspace (e.g. main.py)"),
+    content: z.string().max(256 * 1024),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    path: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ path, content }, { requestContext }) => {
+    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
+    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
+    try {
+      const safePath = normalizeAgentHomePath(path);
+      await env.AGENT_SANDBOX.getByName(agentId).writeFile(safePath, content);
+      return { ok: true, path: safePath };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/** Workers AI embedding model; the Vectorize index must be created with the same dimensions. */
+export const MEMORY_EMBEDDING_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
+export const MEMORY_EMBEDDING_DIMENSIONS = 1024;
+
+async function embed(
+  env: Pick<Env, "AI" | "CF_AI_GATEWAY_ID">,
+  input: { documents: string[] } | { queries: string[] },
+): Promise<number[]> {
+  const gatewayId = env.CF_AI_GATEWAY_ID?.trim();
+  if (!gatewayId) {
+    throw new Error("Cloudflare AI Gateway is mandatory: set CF_AI_GATEWAY_ID (e.g. 'mandate')");
+  }
+  const out = await env.AI!.run(MEMORY_EMBEDDING_MODEL, input, { gateway: { id: gatewayId } });
+  const vector = out.data?.[0];
+  if (!vector || vector.length !== MEMORY_EMBEDDING_DIMENSIONS) {
+    throw new Error("Embedding model returned an unexpected vector");
+  }
+  return vector;
+}
+
+/**
+ * Stores a fact in this agent's vector memory (Vectorize namespace = agentId; owner turns only).
+ */
+export const rememberTool = createTool({
+  id: "remember",
+  description:
+    "Save a durable fact, preference, or note to your long-term semantic memory so you can recall it later by meaning. Only allowed on direct owner turns.",
+  inputSchema: z.object({
+    text: z.string().min(1).max(2000).describe("A self-contained fact or note"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    id: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ text }, { requestContext }) => {
+    const { env, organizationId, agentId, hopDepth } = requireMeshContext(requestContext);
+    if (hopDepth > 0) {
+      return {
+        ok: false,
+        error: "Remember denied: incoming peer requests cannot modify this agent's memory.",
+      };
+    }
+    if (!env.AI) return notConfigured("Workers AI (AI)");
+    if (!env.MEMORY_INDEX) return notConfigured("Vector memory (MEMORY_INDEX)");
+    try {
+      const values = await embed(env, { documents: [text] });
+      const id = `mem_${crypto.randomUUID()}`;
+      await env.MEMORY_INDEX.upsert([
+        {
+          id,
+          values,
+          namespace: agentId,
+          metadata: { organizationId, agentId, text, createdAt: Date.now() },
+        },
+      ]);
+      return { ok: true, id };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Semantic search over this agent's own vector memory (blocked under memoryBoundary "none").
+ */
+export const recallTool = createTool({
+  id: "recall",
+  description:
+    "Search your long-term semantic memory for facts and notes related to a question.",
+  inputSchema: z.object({
+    query: z.string().min(1).max(1000),
+    topK: z.number().int().min(1).max(10).default(5),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    memories: z
+      .array(z.object({ id: z.string(), text: z.string(), score: z.number() }))
+      .optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ query, topK }, { requestContext }) => {
+    const { env, organizationId, agentId, memoryBoundary } = requireMeshContext(requestContext);
+    if (memoryBoundary === "none") {
+      return { ok: false, error: "Access denied: memoryBoundary='none' blocks recalling memory." };
+    }
+    if (!env.AI) return notConfigured("Workers AI (AI)");
+    if (!env.MEMORY_INDEX) return notConfigured("Vector memory (MEMORY_INDEX)");
+    try {
+      const vector = await embed(env, { queries: [query] });
+      const result = await env.MEMORY_INDEX.query(vector, {
+        topK,
+        namespace: agentId,
+        returnMetadata: "all",
+      });
+      const memories = result.matches
+        // Defense in depth: the namespace already scopes to this agent.
+        .filter(
+          (m) => m.metadata?.agentId === agentId && m.metadata?.organizationId === organizationId,
+        )
+        .map((m) => ({ id: m.id, text: String(m.metadata?.text ?? ""), score: m.score }));
+      return { ok: true, memories };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Searches this agent's own R2 home files through AI Search (always filtered to agents/<agentId>/home/).
+ */
+export const searchDocumentsTool = createTool({
+  id: "search-documents",
+  description:
+    "Search the contents of your cloud home files (AGENT.md, MEMORY.md, workspace/*, skills/*) and get relevant snippets with file paths. Recently written files may take a while to be indexed.",
+  inputSchema: z.object({
+    query: z.string().min(1).max(1000),
+    maxResults: z.number().int().min(1).max(10).default(5),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    results: z
+      .array(z.object({ path: z.string(), snippet: z.string(), score: z.number() }))
+      .optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ query, maxResults }, { requestContext }) => {
+    const { env, agentId, memoryBoundary } = requireMeshContext(requestContext);
+    if (memoryBoundary === "none") {
+      return { ok: false, error: "Access denied: memoryBoundary='none' blocks searching home files." };
+    }
+    if (!env.HOME_SEARCH) return notConfigured("Document search (HOME_SEARCH)");
+    const prefix = agentHomePrefix(agentId);
+    const folder = prefix.slice(0, -1); // "agents/<id>/home"
+    try {
+      const response = await env.HOME_SEARCH.search({
+        query,
+        ai_search_options: {
+          retrieval: {
+            max_num_results: maxResults,
+            // Every folder at or below agents/<id>/home ('0' is the character after '/').
+            filters: { folder: { $gte: folder, $lt: `${folder}0` } },
+          },
+        },
+      });
+      const results = response.chunks
+        // Defense in depth: never return another agent's files or the threads/ archives.
+        .filter((c) => c.item.key.startsWith(prefix))
+        .map((c) => ({
+          path: c.item.key.slice(prefix.length),
+          snippet: c.text.slice(0, 1000),
+          score: c.score,
+        }));
+      return { ok: true, results };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
 export const meshCloudTools = {
   listOrgAgentsTool,
   dispatchToAgentTool,
@@ -558,4 +818,10 @@ export const meshCloudTools = {
   listHomeFilesTool,
   readHomeFileTool,
   writeHomeFileTool,
+  sandboxExecTool,
+  sandboxReadFileTool,
+  sandboxWriteFileTool,
+  rememberTool,
+  recallTool,
+  searchDocumentsTool,
 };

@@ -37,4 +37,21 @@ pnpm dev:daemon  # Local BYOS daemon + credential proxy on http://localhost:4789
 pnpm dev:web     # Control-plane dashboard on http://localhost:5173
 ```
 
+## Agent tool backends (sandbox, vector memory, document search)
+
+The personal cloud agent (`apps/cloud/src/mastra/tools.ts`) has three optional tool groups. Each tool returns `{ ok: false, error: "... is not configured" }` when its binding is missing, so local dev works without them. Use your own resource names if you change the placeholders in `apps/cloud/wrangler.jsonc`; never commit account IDs or tokens.
+
+1. **Sandbox** (`sandboxExecTool`, `sandboxReadFileTool`, `sandboxWriteFileTool`): Cloudflare Containers (Workers Paid plan) + `@cloudflare/sandbox`. One `AgentSandbox` Durable Object, and so one container, per `agentId`, built from `apps/cloud/sandbox/Dockerfile` (python3 and node, no internet, no env vars). `wrangler deploy` builds and pushes the image, so it needs Docker. The `v2` migration creates the `AgentSandbox` class.
+2. **Vector memory** (`rememberTool`, `recallTool`): Workers AI `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions), always called with `gateway: { id: CF_AI_GATEWAY_ID }` (`mandate`), and Vectorize with one namespace per agent:
+   ```bash
+   cd apps/cloud
+   npx wrangler vectorize create agent-mesh-memory --dimensions=1024 --metric=cosine
+   ```
+3. **Document search** (`searchDocumentsTool`): an AI Search instance over the `agent-mesh-homes` R2 bucket. Each query is filtered to `agents/<agentId>/home/`. Indexing only `agents/` and excluding the thread archives is an extra safeguard:
+   ```bash
+   npx wrangler ai-search create agent-mesh-homes-search --type r2 --source agent-mesh-homes \
+     --prefix agents/ --exclude-items "agents/*/threads/**"
+   ```
+   Then route its model calls through the `mandate` gateway: in the dashboard, open **AI Search → agent-mesh-homes-search → Settings** and set **AI Gateway** to `mandate` (instance config field `ai_gateway_id`). Check it with `npx wrangler ai-search get agent-mesh-homes-search`.
+
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for the multi-agent engineering guide and Phase 1 → Phase 3 roadmap.
