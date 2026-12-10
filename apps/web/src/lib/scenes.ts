@@ -53,6 +53,19 @@ export const sceneCopy: Record<SceneSet, SceneCopy> = {
   },
 };
 
+/**
+ * Where each picture's subject sits, as fractions of the scene area (the
+ * right-hand panel), measured from the images' bright-subject centroid
+ * through `cover` + `center 58%`. Transitions start here, in the picture's
+ * own colours (motion.css › data-from): the galaxy's core, the ring's
+ * brightest band, the eclipse's disc edge. `from` is the CSS key.
+ */
+export const sceneFocus: Record<SceneSet, { from: "in" | "up" | "code"; x: number; y: number }> = {
+  "sign-in": { from: "in", x: 0.5, y: 0.49 },
+  "sign-up": { from: "up", x: 0.51, y: 0.5 },
+  code: { from: "code", x: 0.454, y: 0.6 },
+};
+
 /** Which scene each auth path shows; null for paths outside the auth pages. */
 export function sceneForPath(pathname: string): SceneSet | null {
   const path = pathname.replace(/\/+$/, "");

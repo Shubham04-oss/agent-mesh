@@ -282,21 +282,37 @@
 .msg-text[data-shown="true"] { opacity: 1; }
 
 /* ── Star burst and light-speed warp (owner's motion spec) ─────── */
-/* Each streak sits at the centre of its box, turned to its angle, and flies
-   outward to 75vmax while stretching (scaleY .15 → 2.6). White with a slight
-   periwinkle tint, brightest at the outer end. */
+/* The look comes from the scene being LEFT (scene change) or the scene on
+   screen (the jump): streaks start at that picture's subject, in its
+   colours. Origin: --cx / --cy, from the subject's fractions (--fx, --fy)
+   of the scene panel, which starts at --scene-left inside the box. Each
+   streak turns to its angle, starts --r0 out (on the ring, at the disc
+   edge), flies to 75vmax and stretches (scaleY .15 → 2.6); the galaxy's
+   swirl (--sw) as they go. Brightest at the outer end. */
+.streaks,
+.warp-origin {
+  --cx: calc(var(--scene-left, 0px) + (100% - var(--scene-left, 0px)) * var(--fx, 0.5));
+  --cy: var(--fy, 50%);
+}
+[data-from="in"] { --t1: #ffe9c7; --t2: #b7a3d6cc; --r0: 20px; --sw: 30deg; --wm: 1; --lm: 1; --f1: #fff1dc; --f2: #b7a3d640; }
+[data-from="up"] { --t1: #f6c08a; --t2: #a99be8cc; --r0: 130px; --sw: 0deg; --wm: 1.3; --lm: 0.8; --f1: #efeaff; --f2: #f0b37a40; }
+[data-from="code"] { --t1: #ffffff; --t2: #f4eef0aa; --r0: 95px; --sw: 0deg; --wm: 0.6; --lm: 1.7; --f1: #ffffff; --f2: #f4eef033; }
+/* Under 860px there is no scene panel: the warp starts at the screen centre. */
+@media (max-width: 860px) {
+  .warp-origin, .warp-origin .streaks { --cx: 50%; --cy: 50%; }
+}
 .streaks { position: absolute; inset: 0; }
 .streak {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: var(--w);
-  height: var(--h);
-  margin-left: calc(var(--w) / -2);
-  margin-top: calc(var(--h) * -1);
+  left: var(--cx);
+  top: var(--cy);
+  width: calc(var(--w) * var(--wm, 1));
+  height: calc(var(--h) * var(--lm, 1));
+  margin-left: calc(var(--w) * var(--wm, 1) / -2);
+  margin-top: calc(var(--h) * var(--lm, 1) * -1);
   transform-origin: 50% 100%;
   border-radius: 999px;
-  background: linear-gradient(to top, transparent, rgb(228 232 255 / 0.55) 55%, #ffffff);
+  background: linear-gradient(to top, transparent, var(--t2, rgb(228 232 255 / 0.55)) 65%, var(--t1, #ffffff));
   opacity: 0;
   will-change: transform, opacity;
 }
@@ -309,31 +325,37 @@
   animation-delay: calc(var(--order) * 700ms);
 }
 @keyframes streak-fly {
-  0% { opacity: 0; transform: rotate(var(--angle)) translateY(0) scaleY(0.15); }
-  15% { opacity: 1; }
-  100% { opacity: 0; transform: rotate(var(--angle)) translateY(-75vmax) scaleY(2.6); }
+  0% { opacity: 0; transform: rotate(var(--angle)) translateY(calc(var(--r0, 0px) * -1)) scaleY(0.15); }
+  25% { opacity: var(--o, 1); }
+  100% { opacity: 0; transform: rotate(calc(var(--angle) + var(--sw, 0deg))) translateY(-75vmax) scaleY(2.6); }
 }
 
 /* ── Scene transitions between auth pages ──────────────────────── */
-/* The old scene recedes (700ms ease-in); the new one eases in from scale
-   1.18 and a 10px blur after 450ms; its note and headline fade in at
-   ~950ms. Same-scene step changes don't touch the scene. */
-.scene-layer { position: absolute; inset: 0; transform-origin: 50% 50%; }
-.scene-layer[data-phase="leave"] {
-  animation: scene-recede 700ms cubic-bezier(0.7, 0, 0.84, 0) both;
-}
-.scene-layer[data-phase="enter"] {
-  animation: scene-arrive 1300ms cubic-bezier(0.16, 1, 0.3, 1) 450ms both;
-}
+/* Each scene leaves and arrives in its own way, about its own subject
+   (--fo): the galaxy spins away as it shrinks and un-spins in; the ring
+   opens past you, brightening, and grows in from small; the eclipse dims to
+   black and comes in from overexposed. Exit 700ms ease-in; enter 1.3s
+   ease-out after 450ms; the note and headline fade in at ~950ms. Same-scene
+   step changes don't touch the scene. */
+.scene-layer { position: absolute; inset: 0; transform-origin: var(--fo, 50% 50%); }
+.scene-layer > .auth-scene__space { transform-origin: var(--fo, 50% 50%); }
+.scene-layer[data-phase="leave"] { animation: 700ms cubic-bezier(0.7, 0, 0.84, 0) both; }
+.scene-layer[data-phase="enter"] { animation: 1300ms cubic-bezier(0.16, 1, 0.3, 1) 450ms both; }
+.scene-layer[data-phase="leave"][data-from="in"] { animation-name: scene-out-in; }
+.scene-layer[data-phase="leave"][data-from="up"] { animation-name: scene-out-up; }
+.scene-layer[data-phase="leave"][data-from="code"] { animation-name: scene-out-code; }
+.scene-layer[data-phase="enter"][data-from="in"] { animation-name: scene-in-in; }
+.scene-layer[data-phase="enter"][data-from="up"] { animation-name: scene-in-up; }
+.scene-layer[data-phase="enter"][data-from="code"] { animation-name: scene-in-code; }
 .scene-layer[data-phase="enter"] .scene-copy {
   animation: enter-fade 500ms var(--ease-out) 950ms both;
 }
-@keyframes scene-recede {
-  to { opacity: 0; transform: scale(0.8); filter: blur(8px); }
-}
-@keyframes scene-arrive {
-  from { opacity: 0; transform: scale(1.18); filter: blur(10px); }
-}
+@keyframes scene-out-in { to { opacity: 0; scale: 0.7; rotate: -24deg; filter: blur(8px) brightness(1); } }
+@keyframes scene-out-up { to { opacity: 0; scale: 1.7; filter: blur(10px) brightness(1.2); } }
+@keyframes scene-out-code { to { opacity: 0; scale: 0.88; filter: blur(6px) brightness(0.25); } }
+@keyframes scene-in-in { from { opacity: 0; scale: 1.25; rotate: 12deg; filter: blur(10px) brightness(1); } }
+@keyframes scene-in-up { from { opacity: 0; scale: 0.6; filter: blur(10px) brightness(1); } }
+@keyframes scene-in-code { from { opacity: 0; scale: 1.1; filter: blur(8px) brightness(2.2); } }
 
 /* The incoming form waits for the scene, then does the usual side slide. */
 .form-arrive {
@@ -359,12 +381,22 @@
 @keyframes warp-scene-accelerate {
   to { transform: scale(1.7); filter: blur(6px); }
 }
+/* During the jump the galaxy keeps turning and the eclipse goes dark. */
+.warp-scene-accelerate .scene-layer:not([data-phase="leave"])[data-from="in"] > .auth-scene__space {
+  animation: jump-in 1300ms cubic-bezier(0.7, 0, 0.84, 0) both;
+}
+.warp-scene-accelerate .scene-layer:not([data-phase="leave"])[data-from="code"] > .auth-scene__space {
+  animation: jump-code 1300ms cubic-bezier(0.7, 0, 0.84, 0) both;
+}
+@keyframes jump-in { to { rotate: -14deg; } }
+@keyframes jump-code { to { filter: blur(5px) brightness(0.35); } }
 /* One soft flash, never more. */
 .warp-flash {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, #e8ecff 0%, rgb(163 178 245 / 0.55) 30%, transparent 70%);
+  /* at the jump's origin, in the scene's colours */
+  background: radial-gradient(55% 55% at var(--cx, 50%) var(--cy, 50%), var(--f1, #e8ecff) 0%, var(--f2, rgb(163 178 245 / 0.25)) 35%, transparent 70%);
   opacity: 0;
   animation: warp-flash 550ms ease-out 1150ms both;
 }
@@ -384,9 +416,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .streaks, .warp-flash { display: none; }
-  .scene-layer[data-phase="leave"] { animation: enter-fade 300ms var(--ease-out) reverse both; }
-  .scene-layer[data-phase="enter"] { animation: enter-fade 300ms var(--ease-out) both; }
+  /* [data-from] matches the per-scene rules' specificity, so these win. */
+  .scene-layer[data-phase="leave"][data-from] { animation: enter-fade 300ms var(--ease-out) reverse both; }
+  .scene-layer[data-phase="enter"][data-from] { animation: enter-fade 300ms var(--ease-out) both; }
   .scene-layer[data-phase="enter"] .scene-copy { animation: none; }
+  .scene-layer, .scene-layer > .auth-scene__space { rotate: 0deg !important; }
+  .warp-scene-accelerate .scene-layer > .auth-scene__space { animation: none; }
   .form-arrive { animation: enter-fade 300ms var(--ease-out) both; }
   .warp-scene-accelerate { animation: none; }
   .warp-form-out { animation: warp-form-out 300ms var(--ease-out) both; filter: none; }

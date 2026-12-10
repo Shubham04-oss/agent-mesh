@@ -1,19 +1,27 @@
 import type { ReactNode } from "react";
-import { useWarpPhase } from "../lib/warp";
-import { Streaks } from "./streaks";
+import { sceneFocus } from "../lib/scenes";
+import { useWarpPhase, warpScene } from "../lib/warp";
+import { Streaks, originStyle } from "./streaks";
 
 /**
  * Full-screen light-speed warp, mounted in __root.tsx so it keeps playing
- * while the router moves from the auth pages to the workspace. Streaks fly
- * from the screen centre; one soft flash peaks at ~1150ms. Nothing renders
+ * while the router moves from the auth pages to the workspace. The streaks
+ * and the one soft flash start at the current scene's subject, in its
+ * colours (the scene panel starts at --auth-scene-inset). Nothing renders
  * while idle, and under reduced motion the CSS hides it.
  */
 export function WarpOverlay() {
   const phase = useWarpPhase();
   if (phase === "idle") return null;
+  const from = warpScene();
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-[100]">
-      <Streaks variant="warp" />
+    <div
+      aria-hidden
+      className="warp-origin pointer-events-none fixed inset-0 z-[100]"
+      style={originStyle(from, "var(--auth-scene-inset)")}
+      data-from={sceneFocus[from].from}
+    >
+      <Streaks variant="warp" from={from} sceneLeft="var(--auth-scene-inset)" />
       <div className="warp-flash" />
     </div>
   );

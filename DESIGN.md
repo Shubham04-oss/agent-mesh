@@ -188,6 +188,17 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
   - The incoming form waits 550ms, then slides 8px.
   - Step changes within a page (email → code) don't touch the scene.
   - Links between auth pages are `<AuthLink>`, which preloads the next scene picture on hover and focus.
+- **Transitions take their look from the scene they leave** (the scene on screen, for the jump). Focal points, as fractions of the scene panel, live in `lib/scenes.ts` › `sceneFocus`: galaxy 0.50/49%, ring 0.51/50%, eclipse 0.454/60%. Streaks and the flash start at that point, in that picture's colours (`[data-from]` in motion.css):
+  - **galaxy:** warm gold streaks that swirl 30°, from 20px out;
+  - **ring:** wider, shorter amber/violet rays starting on the ring (130px);
+  - **eclipse:** thin, long white flares from the disc edge (95px).
+
+  Each scene also exits and enters in its own way, about its subject:
+  - **galaxy:** spins away as it shrinks, and un-spins in;
+  - **ring:** opens past you, brightening, and grows in from small;
+  - **eclipse:** dims to black, and comes in from overexposed.
+
+  During the jump the galaxy turns −14° and the eclipse dims. The timings and curves below are unchanged.
 - **Light-speed arrival** (`lib/warp.ts`, `<WarpOverlay>` in `__root.tsx`). This replaces a success page: there is no "Open your workspace" step. After a successful sign-in, sign-up or code, the button stays busy and:
   - **0ms:** the form side fades and blurs (400ms).
   - **0–1.3s:** the scene accelerates to scale 1.7 with a 6px blur (ease-in-expo).

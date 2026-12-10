@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Link } from "@tanstack/react-router";
 import { cn } from "../../lib/cn";
 import { preloadScene, sceneForPath, type SceneSet } from "../../lib/scenes";
-import { useWarpPhase } from "../../lib/warp";
+import { setWarpScene, useWarpPhase } from "../../lib/warp";
 import { SceneStage, type SceneLayerState } from "./auth-scene";
 import { OryxaLogo } from "./logo";
 
@@ -30,6 +30,8 @@ export function AuthFrame({ pathname, children }: { pathname: string; children: 
   const set = sceneForPath(pathname) ?? lastSet.current;
   lastSet.current = set;
   const warp = useWarpPhase();
+  // The light-speed jump leaves from the scene on screen.
+  useEffect(() => setWarpScene(set), [set]);
   const [layers, setLayers] = useState<SceneLayerState[]>(() => [{ id: 0, set, phase: "idle" }]);
 
   // A new scene: the current one recedes, the new one arrives on top.
@@ -39,7 +41,7 @@ export function AuthFrame({ pathname, children }: { pathname: string; children: 
       if (top.set === set) return prev;
       return [
         ...prev.filter((layer) => layer.phase !== "leave").map((layer) => ({ ...layer, phase: "leave" as const })),
-        { id: top.id + 1, set, phase: "enter" },
+        { id: top.id + 1, set, phase: "enter", from: top.set },
       ];
     });
   }, [set]);

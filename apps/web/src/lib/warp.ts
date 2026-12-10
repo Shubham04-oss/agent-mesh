@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { SceneSet } from "./scenes";
 
 /**
  * Light-speed arrival, shared across the route change (owner's motion spec).
@@ -25,6 +26,17 @@ export const WARP_ARRIVE_MS = 800;
 const REDUCED_ARRIVE_MS = 300;
 
 let phase: WarpPhase = "idle";
+// The scene the jump leaves from: it sets the warp's origin and colours.
+let scene: SceneSet = "sign-in";
+
+/** Called by the auth frame whenever its scene changes. */
+export function setWarpScene(next: SceneSet) {
+  scene = next;
+}
+
+export function warpScene(): SceneSet {
+  return scene;
+}
 const listeners = new Set<() => void>();
 
 function set(next: WarpPhase) {

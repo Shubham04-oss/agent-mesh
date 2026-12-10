@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { cn } from "../../lib/cn";
-import { pickScene, sceneCopy, type PickedScene, type SceneSet } from "../../lib/scenes";
+import { pickScene, sceneCopy, sceneFocus, type PickedScene, type SceneSet } from "../../lib/scenes";
 import { Streaks } from "../streaks";
 
 export interface SceneLayerState {
@@ -8,12 +8,14 @@ export interface SceneLayerState {
   set: SceneSet;
   /** idle: first page (staged entrance); enter / leave: a scene transition. */
   phase: "idle" | "enter" | "leave";
+  /** For an entering layer: the scene it replaced (the burst's look). */
+  from?: SceneSet;
 }
 
 /**
  * The right side of the auth screens. Scenes are stacked layers so the old
  * one can recede while the new one arrives (motion.css › Scene transitions),
- * with a short star burst from the centre between them. `accelerate` runs
+ * with a short star burst from the old picture's subject between them. `accelerate` runs
  * the light-speed zoom. Hidden under 860px.
  */
 export function SceneStage({ layers, accelerate }: { layers: SceneLayerState[]; accelerate: boolean }) {
@@ -24,7 +26,8 @@ export function SceneStage({ layers, accelerate }: { layers: SceneLayerState[]; 
         {layers.map((layer) => (
           <SceneLayer key={layer.id} layer={layer} />
         ))}
-        {top && top.phase === "enter" ? <Streaks key={top.id} variant="burst" /> : null}
+        {/* The burst takes its look from the scene being left. */}
+        {top && top.phase === "enter" && top.from ? <Streaks key={top.id} variant="burst" from={top.from} /> : null}
       </div>
     </aside>
   );
@@ -39,9 +42,18 @@ function SceneLayer({ layer }: { layer: SceneLayerState }) {
   useEffect(() => setPicture(pickScene(layer.set)), [layer.set]);
   const copy = sceneCopy[layer.set];
   const leaving = layer.phase === "leave";
+  const focus = sceneFocus[layer.set];
+  // Each scene turns, grows and shrinks about its own subject.
+  const origin = { "--fo": `${focus.x * 100}% ${focus.y * 100}%` } as CSSProperties;
 
   return (
-    <div className={cn("scene-layer", layer.phase === "idle" && "enter-scene")} data-phase={layer.phase} aria-hidden={leaving || undefined}>
+    <div
+      className={cn("scene-layer", layer.phase === "idle" && "enter-scene")}
+      data-phase={layer.phase}
+      data-from={focus.from}
+      style={origin}
+      aria-hidden={leaving || undefined}
+    >
       <div className="auth-scene__space">
         <div className="auth-scene__nebula" />
         <div className="auth-scene__stars" />
