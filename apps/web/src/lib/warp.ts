@@ -6,8 +6,9 @@ import type { SceneSet } from "./scenes";
  *
  *   launch   0ms   form side fades and blurs (400ms); the scene accelerates to
  *                  scale 1.7 with a 6px blur (1.3s, ease-in-expo); 64 streaks
- *                  fly from the screen centre (900ms each, staggered 0–700ms);
- *                  one soft flash peaks at ~1150ms.
+ *                  fly from the scene's subject (900ms each, staggered
+ *                  0–700ms); at 1150ms a hard cut to black, held until the
+ *                  hand-off.
  *   handoff 1350ms the app is held invisible while the router swaps the auth
  *                  page for the workspace, so neither a resting auth page nor
  *                  an un-faded workspace can paint for a frame.
@@ -19,8 +20,9 @@ import type { SceneSet } from "./scenes";
  * The overlay lives in __root.tsx so the navigation can't cut it off.
  * Reduced motion: no zoom, warp or flash; the workspace fades in over 300ms.
  */
-export type WarpPhase = "idle" | "launch" | "handoff" | "arrive";
+export type WarpPhase = "idle" | "launch" | "dark" | "handoff" | "arrive";
 
+export const WARP_DARK_MS = 1150;
 export const WARP_NAVIGATE_MS = 1350;
 export const WARP_ARRIVE_MS = 800;
 const REDUCED_ARRIVE_MS = 300;
@@ -85,6 +87,8 @@ export function launchWarp(navigate: () => void | Promise<void>): Promise<void> 
       return;
     }
     set("launch");
+    // Same clock as the hand-off, so the black always leads it by 200ms.
+    window.setTimeout(() => set("dark"), WARP_DARK_MS);
     window.setTimeout(() => void handOff(), WARP_NAVIGATE_MS);
   });
 }

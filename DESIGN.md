@@ -181,14 +181,14 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
   Under reduced motion: a 200ms fade with no delays.
 - **Swaps** (busy labels, the password eye): the old state leaves up 4px through a 2px blur and the new one arrives from 4px below, over 200ms. Icons scale from 0.25 instead of travelling.
 - **Scene transitions between auth pages** (`AuthFrame`, motion.css › Scene transitions):
-  - The old scene recedes: opacity 0, scale 0.8, 8px blur, 700ms `cubic-bezier(.7,0,.84,0)`.
+  - The old scene recedes in its own way (see the next rule), 700ms `cubic-bezier(.7,0,.84,0)`.
   - A star burst of 64 streaks radiates from the scene centre: 700ms, staggered 0–250ms.
   - The new scene eases in from scale 1.18 and a 10px blur: 1.3s `cubic-bezier(.16,1,.3,1)` after 450ms.
   - Its note and headline fade in at about 950ms.
   - The incoming form waits 550ms, then slides 8px.
   - Step changes within a page (email → code) don't touch the scene.
   - Links between auth pages are `<AuthLink>`, which preloads the next scene picture on hover and focus.
-- **Transitions take their look from the scene they leave** (the scene on screen, for the jump). Focal points, as fractions of the scene panel, live in `lib/scenes.ts` › `sceneFocus`: galaxy 0.50/49%, ring 0.51/50%, eclipse 0.454/60%. Streaks and the flash start at that point, in that picture's colours (`[data-from]` in motion.css):
+- **Transitions take their look from the scene they leave** (the scene on screen, for the jump). Focal points, as fractions of the scene panel, live in `lib/scenes.ts` › `sceneFocus`: galaxy 0.50/49%, ring 0.51/50%, eclipse 0.454/60%. Streaks start at that point, in that picture's colours (`[data-from]` in motion.css):
   - **galaxy:** warm gold streaks that swirl 30°, from 20px out;
   - **ring:** wider, shorter amber/violet rays starting on the ring (130px);
   - **eclipse:** thin, long white flares from the disc edge (95px).
@@ -203,13 +203,13 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
   - **0ms:** the form side fades and blurs (400ms).
   - **0–1.3s:** the scene accelerates to scale 1.7 with a 6px blur (ease-in-expo).
   - **0–1.6s:** 64 streaks fly from the screen centre (900ms each, staggered 0–700ms).
-  - **~1150ms:** one soft flash peaks (never more than one).
+  - **1150ms:** a hard cut to black (one frame, no transition) while the streaks are still at full speed, held through the hand-off.
   - **1350ms:** the router moves to the workspace.
-  - **1350ms + 800ms:** the workspace arrives from scale 1.04 and a 10px blur.
+  - **1350ms + 800ms:** the workspace arrives out of the black, from scale 1.04 and a 10px blur.
 
   The overlay lives at the root, so the route change can't cut it off.
 - **Performance:** the transitions and the warp are CSS keyframes on transform, opacity and filter only. Streaks are pre-rendered once from a seeded layout, there is no per-frame JS or React state, and blur stays at 10px or less.
-- **Reduced motion:** no zoom, burst, warp or flash. Scenes cross-fade over 300ms, the hand-off is immediate, and the workspace fades in over 300ms.
+- **Reduced motion:** no zoom, burst or streaks. Scenes cross-fade over 300ms; the jump cuts straight to black (it isn't motion) and the workspace fades in over 300ms.
 - **Accepted trade-offs**, flagged by review-animations and kept because the owner picked these recipes:
   - The toggle uses keyframes, so it can't retarget mid-flight.
   - The tab pill tweens `width`.

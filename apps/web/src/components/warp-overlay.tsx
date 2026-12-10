@@ -6,13 +6,14 @@ import { Streaks, originStyle } from "./streaks";
 /**
  * Full-screen light-speed warp, mounted in __root.tsx so it keeps playing
  * while the router moves from the auth pages to the workspace. The streaks
- * and the one soft flash start at the current scene's subject, in its
- * colours (the scene panel starts at --auth-scene-inset). Nothing renders
- * while idle, and under reduced motion the CSS hides it.
+ * start at the current scene's subject, in its colours (the scene panel
+ * starts at --auth-scene-inset). At 1150ms it cuts to black and holds the
+ * black through the hand-off; it unmounts as the workspace starts to arrive.
+ * Under reduced motion the streaks are hidden but the cut to black stays.
  */
 export function WarpOverlay() {
   const phase = useWarpPhase();
-  if (phase === "idle") return null;
+  if (phase !== "launch" && phase !== "dark" && phase !== "handoff") return null;
   const from = warpScene();
   return (
     <div
@@ -22,7 +23,7 @@ export function WarpOverlay() {
       data-from={sceneFocus[from].from}
     >
       <Streaks variant="warp" from={from} sceneLeft="var(--auth-scene-inset)" />
-      <div className="warp-flash" />
+      <div className="warp-dark" data-on={phase !== "launch"} />
     </div>
   );
 }
