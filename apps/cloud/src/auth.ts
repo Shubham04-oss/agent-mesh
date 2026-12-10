@@ -1,9 +1,10 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { organization } from "better-auth/plugins";
+import { emailOTP, organization } from "better-auth/plugins";
 import { createDb, schema, type MeshDb } from "@agent-mesh/db";
 import type { Env } from "./env.js";
 import { personalWorkspaceHooks } from "./personal-workspace.js";
+import { sendSignInCode } from "./sign-in-code.js";
 
 /**
  * Better Auth configured for Cloudflare Workers + AWS RDS Postgres (via Hyperdrive).
@@ -54,9 +55,28 @@ export function createAuth(env: Env, db: MeshDb) {
     emailAndPassword: {
       enabled: true,
     },
+    // Google sign-in is only enabled when both credentials are set. Callback:
+    // <BETTER_AUTH_URL>/api/auth/callback/google. Same-email accounts link only under Better
+    // Auth's defaults (Google-verified email AND a locally verified user).
+    socialProviders:
+      env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+        ? { google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } }
+        : {},
     // Personal workspace on sign-up + active organization on every new session.
     databaseHooks: personalWorkspaceHooks(db),
     plugins: [
+      // Sign in with a one-time code sent by email (6 digits, 5 min expiry, 3 attempts per code).
+      emailOTP({
+        otpLength: 6,
+        expiresIn: 300,
+        allowedAttempts: 3,
+        storeOTP: "hashed",
+        async sendVerificationOTP({ email, otp, type }) {
+          // Other code types (email verification, password reset) are out of scope.
+          if (type !== "sign-in") return;
+          await sendSignInCode(env, email, otp);
+        },
+      }),
       organization({
         teams: {
           enabled: true,

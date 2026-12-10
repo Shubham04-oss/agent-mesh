@@ -19,6 +19,7 @@ import {
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
+import { guardSignInCodeRequest } from "./sign-in-code.js";
 import {
   ensureDefaultAgentHomeInR2,
   listAgentHomeFiles,
@@ -144,9 +145,11 @@ app.get("/health", (c) =>
 );
 
 // Better Auth (Organizations, Teams, OIDC/SSO, WorkOS-ready)
-app.on(["POST", "GET"], "/api/auth/*", (c) =>
-  withDb(c.env, (db) => createAuth(c.env, db).handler(c.req.raw)),
-);
+app.on(["POST", "GET"], "/api/auth/*", async (c) => {
+  const blocked = await guardSignInCodeRequest(c.env, c.req.raw);
+  if (blocked) return blocked;
+  return withDb(c.env, (db) => createAuth(c.env, db).handler(c.req.raw));
+});
 
 // Persistent Hibernatable WebSocket upgrade into per-agent Durable Object
 app.get("/ws/agent/:agentId", async (c) => {
