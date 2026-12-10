@@ -10,10 +10,17 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--surface-space);
+  transform-origin: 50% 50%;
   /* fade the scene into the black form side, per the design */
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 34%);
   mask-image: linear-gradient(90deg, transparent, #000 34%);
+}
+/* One scene's sky: brand-space behind the picture (or the CSS starfield). */
+.auth-scene__space {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--surface-space);
 }
 .auth-scene__stars {
   position: absolute;

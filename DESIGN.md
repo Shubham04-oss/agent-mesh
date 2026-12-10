@@ -23,7 +23,7 @@ Sources: tokens live in `apps/web/src/styles/tokens.css` (color, surface, radius
 
   One picture shows per visit, placed `cover` at `center 58%`. It is masked into the black (`linear-gradient(90deg, transparent, #000 34%)`) under a bottom veil (`transparent 55% → #000c`). Without the variable, the CSS starfield in `styles/scene.css` stands in.
   Why: the repo is public and the sign-in sets aren't published yet; the variable points at R2 or a CDN later.
-- **The auth layout:**
+- **The auth layout** is one frame (`routes/_auth.tsx` → `AuthFrame`) shared by /sign-in, /sign-up and /sign-in/code, so moving between them plays a scene transition instead of remounting the screen.
   - The form side is 640px (padding 32 / 56 / 28): logo on top, a 400px column centred, a quiet footer.
   - The scene starts 460px from the left.
   - Under 860px the scene is hidden and the side padding is 24px.
@@ -114,7 +114,7 @@ Sources: tokens live in `apps/web/src/styles/tokens.css` (color, surface, radius
 - **Fields are 50px, radius 14, padding 0 16, `#ffffff05` fill, 0.5px inset hairline.**
   - Focus: `#ffffff0a` fill + `inset 0 0 0 0.5px #ffffff40, 0 0 0 4px #ffffff08`.
   - Invalid: `inset 0 0 0 1px #e4aaa6`.
-  - OTP boxes are 56px, with 22px tabular digits.
+  - OTP boxes are 56px, with 22px tabular digits (Base UI `OTPField`). The first box takes the field label; the rest are "Digit n of 6".
 - **Label above, help below, error replaces help in the same slot.** Fields without help grow the slot open with a grid-rows reveal instead of jumping.
   Why: no layout shift on validation (fix-layout-shift).
 - **Validate on submit, never by disabling submit.** On error:
@@ -175,7 +175,25 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
 
   Under reduced motion: a 200ms fade with no delays.
 - **Swaps** (busy labels, the password eye): the old state leaves up 4px through a 2px blur and the new one arrives from 4px below, over 200ms. Icons scale from 0.25 instead of travelling.
-- **Success:** a 56px green circle whose check fades in, rotates 80°→0 out of a 10px blur, bobs up 40px and draws over 500ms after 80ms. Then the h1 and "Open your workspace". The page opens the workspace on its own after 1.4s.
+- **Scene transitions between auth pages** (`AuthFrame`, motion.css › Scene transitions):
+  - The old scene recedes: opacity 0, scale 0.8, 8px blur, 700ms `cubic-bezier(.7,0,.84,0)`.
+  - A star burst of 64 streaks radiates from the scene centre: 700ms, staggered 0–250ms.
+  - The new scene eases in from scale 1.18 and a 10px blur: 1.3s `cubic-bezier(.16,1,.3,1)` after 450ms.
+  - Its note and headline fade in at about 950ms.
+  - The incoming form waits 550ms, then slides 8px.
+  - Step changes within a page (email → code) don't touch the scene.
+  - Links between auth pages are `<AuthLink>`, which preloads the next scene picture on hover and focus.
+- **Light-speed arrival** (`lib/warp.ts`, `<WarpOverlay>` in `__root.tsx`). This replaces a success page: there is no "Open your workspace" step. After a successful sign-in, sign-up or code, the button stays busy and:
+  - **0ms:** the form side fades and blurs (400ms).
+  - **0–1.3s:** the scene accelerates to scale 1.7 with a 6px blur (ease-in-expo).
+  - **0–1.6s:** 64 streaks fly from the screen centre (900ms each, staggered 0–700ms).
+  - **~1150ms:** one soft flash peaks (never more than one).
+  - **1350ms:** the router moves to the workspace.
+  - **1350ms + 800ms:** the workspace arrives from scale 1.04 and a 10px blur.
+
+  The overlay lives at the root, so the route change can't cut it off.
+- **Performance:** the transitions and the warp are CSS keyframes on transform, opacity and filter only. Streaks are pre-rendered once from a seeded layout, there is no per-frame JS or React state, and blur stays at 10px or less.
+- **Reduced motion:** no zoom, burst, warp or flash. Scenes cross-fade over 300ms, the hand-off is immediate, and the workspace fades in over 300ms.
 - **Accepted trade-offs**, flagged by review-animations and kept because the owner picked these recipes:
   - The toggle uses keyframes, so it can't retarget mid-flight.
   - The tab pill tweens `width`.
@@ -197,9 +215,19 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
 | Primitives (menu, dialog, tooltip, tabs, switch) | `@base-ui/react` (renamed from `@base-ui-components/react`) | in use |
 | Springs, gestures, layout animation | `motion` | planned: auth motion is CSS; add `motion` with `MotionConfig reducedMotion="user"` for the first spring or drag |
 | Toasts | `sonner` (one `<Toaster />` in `__root.tsx`) | in use |
-| OTP input | `input-otp` | in use |
+| OTP input | Base UI `OTPField` (stable since 1.6) | in use; `input-otp` was dropped so we carry one primitive library |
 | Auth | `better-auth/react` + `emailOTPClient` | in use |
-| Command palette | `cmdk` | planned |
+| Command palette | Base UI `Autocomplete` (documented command-palette example) first; `cmdk` only if it falls short (no release since 2025-03) | planned |
+| Mobile drawer | Base UI `Drawer` (swipe to dismiss, snap points) | planned; not vaul (unmaintained) |
+| Forms | `@tanstack/react-form` + `@tanstack/react-form-start` (Standard Schema, so Zod 4 plugs in; server validation for Start) | planned: auth forms are small `useState` forms today |
+| Password strength estimator | `@zxcvbn-ts/core` 4.x, dictionaries loaded only on the client, dynamically, on password-field focus (~800 KB gz; never in the Worker bundle) | planned: the meter is rule-based today |
+| Three-pane shell | `react-resizable-panels` 4.x (px default sizes + a cookie `defaultLayout` to avoid SSR shift) | planned |
+| Accessibility gaps in Base UI | `react-aria` 3.54 subpaths only (`useLandmark` for F6 pane cycling, `announce()` for streaming status) | planned |
+| Shortcuts | `react-hotkeys-hook` 5.x | planned |
+| Drag and drop | `@dnd-kit/react` (not `@dnd-kit/core`) | planned, if ever needed |
+| Scroll areas | Base UI `ScrollArea` | planned |
+| Lint + a11y CI | Biome 2.6 (formatter + a11y rules); `@axe-core/playwright` per route, also with reduced motion emulated | planned |
+| Warp visuals | CSS/WAAPI now; a dependency-free WebGL2 starfield (React Bits "Galaxy" style, MIT + Commons Clause) is a possible later upgrade | planned |
 | Animated numbers | NumberFlow | planned |
 | Code highlighting | shiki | planned |
 | Long lists | react-virtuoso | planned |
@@ -207,3 +235,5 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
 | Tuning panel (dev) | Leva | planned |
 
 Add a planned library in the PR that builds its screen, not before.
+
+**Avoid:** `vaul`, `@base-ui-components/react` (the old, deprecated name of `@base-ui/react`), `react-aria-components` (duplicates Base UI), `@axe-core/react` (doesn't support React 18+), the original `eslint-plugin-jsx-a11y`, `usehooks-ts`, three/R3F for backgrounds, Aceternity UI and coss ui (license concerns).

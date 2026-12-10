@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-router";
 import appCss from "../styles/app.css?url";
 import { Toaster, TooltipProvider } from "../components/ui";
+import { AppArrival, WarpOverlay } from "../components/warp-overlay";
 
 export const Route = createRootRoute({
   head: () => ({
@@ -51,8 +52,9 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
       <body>
         <TooltipProvider>
           {/* Base UI portals stack above the app (Base UI quick start) */}
-          <div className="isolate">{children}</div>
+          <AppArrival>{children}</AppArrival>
         </TooltipProvider>
+        <WarpOverlay />
         <Toaster />
         <Scripts />
       </body>

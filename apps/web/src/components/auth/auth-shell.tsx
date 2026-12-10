@@ -1,7 +1,9 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { cn } from "../../lib/cn";
-import { AuthScene, type AuthSceneProps } from "./auth-scene";
+import { preloadScene, sceneForPath, type SceneSet } from "../../lib/scenes";
+import { useWarpPhase } from "../../lib/warp";
+import { SceneStage, type SceneLayerState } from "./auth-scene";
 import { OryxaLogo } from "./logo";
 
 /** Inline style that sets an entrance delay for `.enter-rise` / `.enter-fade`. */
@@ -10,20 +12,55 @@ export function delay(ms: number): CSSProperties {
 }
 
 /**
- * Pure-black auth page (owner's design): the form side is 640px with the
- * logo on top, a 400px column centred in the middle and a quiet footer; a
- * faint glow sits at its top. The scene fills the right from 460px in and
- * is masked into the black. Under 860px the scene is hidden and the side
- * padding drops to 24px.
+ * The pure-black auth frame (owner's design), rendered once by the `_auth`
+ * layout route so it survives moves between sign in, sign up and the code
+ * flow:
+ * - the form side is 640px: logo on top, a 400px column in the middle, a
+ *   quiet footer, and a faint glow at the top
+ * - the scene fills the right from 460px in, masked into the black; it is
+ *   hidden under 860px, where the side padding drops to 24px
+ * - moving to a page with another scene plays the scene transition and the
+ *   incoming form waits for it (motion.css › Scene transitions)
+ * - during the light-speed warp the form fades out and the scene accelerates
  */
-export function AuthShell({ scene, children }: { scene: AuthSceneProps; children: ReactNode }) {
+export function AuthFrame({ pathname, children }: { pathname: string; children: ReactNode }) {
+  // Leaving the auth pages (the warp's hand-off) keeps the current scene, so
+  // the frame never starts a transition on its way out.
+  const lastSet = useRef<SceneSet>(sceneForPath(pathname) ?? "sign-in");
+  const set = sceneForPath(pathname) ?? lastSet.current;
+  lastSet.current = set;
+  const warp = useWarpPhase();
+  const [layers, setLayers] = useState<SceneLayerState[]>(() => [{ id: 0, set, phase: "idle" }]);
+
+  // A new scene: the current one recedes, the new one arrives on top.
+  useEffect(() => {
+    setLayers((prev) => {
+      const top = prev[prev.length - 1]!;
+      if (top.set === set) return prev;
+      return [
+        ...prev.filter((layer) => layer.phase !== "leave").map((layer) => ({ ...layer, phase: "leave" as const })),
+        { id: top.id + 1, set, phase: "enter" },
+      ];
+    });
+  }, [set]);
+
+  // Drop receded layers once their 700ms exit is done.
+  useEffect(() => {
+    if (!layers.some((layer) => layer.phase === "leave")) return;
+    const timer = window.setTimeout(() => setLayers((prev) => prev.filter((layer) => layer.phase !== "leave")), 750);
+    return () => window.clearTimeout(timer);
+  }, [layers]);
+
+  const transitions = layers[layers.length - 1]!.id;
+
   return (
-    <div className="relative isolate flex min-h-dvh overflow-hidden bg-shell text-ink">
-      <AuthScene {...scene} />
+    <div className="relative isolate flex min-h-dvh overflow-hidden bg-shell text-ink" data-transitioned={transitions > 0}>
+      <SceneStage layers={layers} accelerate={warp === "launch"} />
       <div
         className={cn(
           "relative z-10 flex min-h-dvh w-(--auth-side) max-w-full flex-col gap-8",
           "px-14 pt-8 pb-7 max-[860px]:px-6 max-[860px]:pt-[max(24px,env(safe-area-inset-top))] max-[860px]:pb-[max(24px,env(safe-area-inset-bottom))]",
+          warp !== "idle" && "warp-form-out",
         )}
       >
         <span aria-hidden className="auth-glow pointer-events-none absolute -top-[180px] -right-[60px] -left-[60px] h-[360px]" />
@@ -36,10 +73,28 @@ export function AuthShell({ scene, children }: { scene: AuthSceneProps; children
             <OryxaLogo />
           </Link>
         </div>
-        <main className="relative mx-auto my-auto w-(--auth-column) max-w-full">{children}</main>
+        <main className="relative mx-auto my-auto w-(--auth-column) max-w-full">
+          {/* Keyed by scene transition: the incoming page waits, then slides in. */}
+          <div key={transitions} className={transitions > 0 ? "form-arrive" : undefined}>
+            {children}
+          </div>
+        </main>
         <footer className="relative text-[12.5px] text-ink-muted">© 2026 oryxa</footer>
       </div>
     </div>
+  );
+}
+
+/** A link to another auth page that warms that page's scene picture on hover and focus. */
+export function AuthLink({ to, search, className, children }: { to: "/sign-in" | "/sign-up" | "/sign-in/code"; search?: { email?: string }; className?: string; children: ReactNode }) {
+  const warm = () => {
+    const set = sceneForPath(to);
+    if (set) preloadScene(set);
+  };
+  return (
+    <Link to={to} search={search as never} className={className} onMouseEnter={warm} onFocus={warm} onTouchStart={warm}>
+      {children}
+    </Link>
   );
 }
 

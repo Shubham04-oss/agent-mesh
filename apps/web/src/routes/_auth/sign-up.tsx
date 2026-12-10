@@ -1,65 +1,26 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { AuthHeading, AuthShell, Steps, delay } from "../components/auth/auth-shell";
-import { AuthSuccess } from "../components/auth/auth-success";
-import { GoogleButton } from "../components/auth/google-button";
-import { linkClass } from "../components/auth/link";
-import { PasswordMeter, scorePassword, strengthHelp } from "../components/auth/password-strength";
-import { Button, Divider, Field, Input, PasswordInput } from "../components/ui";
-import { authClient, describeAuthError } from "../lib/auth-client";
-import { rememberSignInMethod } from "../lib/last-sign-in";
-import { isEmail, useRedirectIfSignedIn } from "../lib/use-redirect-if-signed-in";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { AuthHeading, AuthLink, delay } from "../../components/auth/auth-shell";
+import { GoogleButton } from "../../components/auth/google-button";
+import { linkClass } from "../../components/auth/link";
+import { PasswordMeter, scorePassword, strengthHelp } from "../../components/auth/password-strength";
+import { Button, Divider, Field, Input, PasswordInput } from "../../components/ui";
+import { authClient, describeAuthError } from "../../lib/auth-client";
+import { rememberSignInMethod } from "../../lib/last-sign-in";
+import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
+import { launchWarp } from "../../lib/warp";
 
-export const Route = createFileRoute("/sign-up")({
+export const Route = createFileRoute("/_auth/sign-up")({
   head: () => ({ meta: [{ title: "Create your account · oryxa" }] }),
   component: SignUpPage,
 });
 
-type Step = "form" | "done";
 type Errors = { name?: string; email?: string; password?: string };
 
 const MIN_PASSWORD = 8; // Better Auth's default minPasswordLength
 
 function SignUpPage() {
-  const [step, setStep] = useState<Step>("form");
-  const [busy, setBusy] = useState(false);
-  const [firstName, setFirstName] = useState("");
-  useRedirectIfSignedIn({ enabled: step === "form" && !busy });
-
-  return (
-    <AuthShell
-      scene={{
-        set: "sign-up",
-        pill: { title: "Atlas is ready", sub: "Say hi once you’re in" },
-        headline: "Hire your first agent in a minute.",
-        sub: "It learns your tools, then gets to work.",
-      }}
-    >
-      <Steps order={["form", "done"] as const} active={step}>
-        {(key) =>
-          key === "form" ? (
-            <SignUpForm
-              busy={busy}
-              setBusy={setBusy}
-              onSignedUp={(name) => {
-                setFirstName(name.split(" ")[0] ?? "");
-                setStep("done");
-              }}
-            />
-          ) : (
-            <AuthSuccess
-              ready={step === "done"}
-              title={firstName ? `You’re in, ${firstName}` : "You’re in"}
-              sub="Atlas is setting up your workspace."
-            />
-          )
-        }
-      </Steps>
-    </AuthShell>
-  );
-}
-
-function SignUpForm({ busy, setBusy, onSignedUp }: { busy: boolean; setBusy: (busy: boolean) => void; onSignedUp: (name: string) => void }) {
+  const navigate = useNavigate();
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -68,6 +29,8 @@ function SignUpForm({ busy, setBusy, onSignedUp }: { busy: boolean; setBusy: (bu
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  useRedirectIfSignedIn({ enabled: !busy });
 
   function clear(key: keyof Errors) {
     if (errors[key]) setErrors((x) => ({ ...x, [key]: undefined }));
@@ -102,12 +65,11 @@ function SignUpForm({ busy, setBusy, onSignedUp }: { busy: boolean; setBusy: (bu
       return;
     }
     rememberSignInMethod("email");
-    onSignedUp(name.trim());
-    setBusy(false);
+    await launchWarp(() => navigate({ to: "/", replace: true }));
   }
 
   return (
-    <>
+    <div className="flex flex-col gap-(--auth-gap)">
       <AuthHeading title="Create your account" sub="Free for your first crew. No card needed." />
       <GoogleButton label="Sign up with Google" className="enter-rise w-full" style={delay(80)} />
       <Divider className="enter-fade" style={delay(120)}>
@@ -144,14 +106,7 @@ function SignUpForm({ busy, setBusy, onSignedUp }: { busy: boolean; setBusy: (bu
             }}
           />
         </Field>
-        <Field
-          label="Password"
-          error={errors.password}
-          errorKey={attempt}
-          help={strengthHelp(password)}
-          className="enter-rise"
-          style={delay(195)}
-        >
+        <Field label="Password" error={errors.password} errorKey={attempt} help={strengthHelp(password)} className="enter-rise" style={delay(195)}>
           <div className="flex flex-col gap-2">
             <PasswordInput
               ref={passwordRef}
@@ -175,10 +130,10 @@ function SignUpForm({ busy, setBusy, onSignedUp }: { busy: boolean; setBusy: (bu
 
       <p className="enter-fade mt-1 text-center text-[13.5px] text-ink-secondary" style={delay(250)}>
         Already have an account?{" "}
-        <Link to="/sign-in" className={linkClass}>
+        <AuthLink to="/sign-in" className={linkClass}>
           Sign in
-        </Link>
+        </AuthLink>
       </p>
-    </>
+    </div>
   );
 }

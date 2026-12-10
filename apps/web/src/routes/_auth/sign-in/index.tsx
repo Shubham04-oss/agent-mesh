@@ -1,76 +1,32 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { AuthHeading, AuthShell, Steps, delay } from "../../components/auth/auth-shell";
-import { AuthSuccess } from "../../components/auth/auth-success";
-import { GoogleButton } from "../../components/auth/google-button";
-import { linkClass, quietLinkClass } from "../../components/auth/link";
-import { Button, Divider, Field, Input, PasswordInput, Shake } from "../../components/ui";
-import { authClient, describeAuthError } from "../../lib/auth-client";
-import { rememberSignInMethod } from "../../lib/last-sign-in";
-import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { AuthHeading, AuthLink, delay } from "../../../components/auth/auth-shell";
+import { GoogleButton } from "../../../components/auth/google-button";
+import { linkClass, quietLinkClass } from "../../../components/auth/link";
+import { Button, Divider, Field, Input, PasswordInput, Shake } from "../../../components/ui";
+import { authClient, describeAuthError } from "../../../lib/auth-client";
+import { rememberSignInMethod } from "../../../lib/last-sign-in";
+import { isEmail, useRedirectIfSignedIn } from "../../../lib/use-redirect-if-signed-in";
+import { launchWarp } from "../../../lib/warp";
 
-export const Route = createFileRoute("/sign-in/")({
+export const Route = createFileRoute("/_auth/sign-in/")({
   head: () => ({ meta: [{ title: "Sign in · oryxa" }] }),
   component: SignInPage,
 });
 
-type Step = "form" | "done";
 type Errors = { email?: string; password?: string; pair?: string };
 
 function SignInPage() {
-  const [step, setStep] = useState<Step>("form");
-  const [busy, setBusy] = useState(false);
-  const [firstName, setFirstName] = useState("");
-  // Hold the redirect while signing in, so the success step plays first.
-  useRedirectIfSignedIn({ enabled: step === "form" && !busy });
-
-  return (
-    <AuthShell
-      scene={{
-        set: "sign-in",
-        pill: {
-          title: "Atlas kept watch",
-          sub: (
-            <>
-              <span className="text-attention">3 things</span> need you this morning
-            </>
-          ),
-        },
-        headline: "One crew. Every ask answered.",
-        sub: "Your team and its agents, in one place.",
-      }}
-    >
-      <Steps order={["form", "done"] as const} active={step}>
-        {(key) =>
-          key === "form" ? (
-            <SignInForm
-              busy={busy}
-              setBusy={setBusy}
-              onSignedIn={(name) => {
-                setFirstName(name.split(" ")[0] ?? "");
-                setStep("done");
-              }}
-            />
-          ) : (
-            <AuthSuccess
-              ready={step === "done"}
-              title={firstName ? `Welcome back, ${firstName}` : "Welcome back"}
-              sub="Atlas kept watch while you were away."
-            />
-          )
-        }
-      </Steps>
-    </AuthShell>
-  );
-}
-
-function SignInForm({ busy, setBusy, onSignedIn }: { busy: boolean; setBusy: (busy: boolean) => void; onSignedIn: (name: string) => void }) {
+  const navigate = useNavigate();
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  // While signing in, the light-speed warp (not the redirect) takes us home.
+  useRedirectIfSignedIn({ enabled: !busy });
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -84,7 +40,7 @@ function SignInForm({ busy, setBusy, onSignedIn }: { busy: boolean; setBusy: (bu
     if (next.password) return passwordRef.current?.focus();
 
     setBusy(true);
-    const { data, error } = await authClient.signIn.email({ email: email.trim(), password });
+    const { error } = await authClient.signIn.email({ email: email.trim(), password });
     if (error) {
       setBusy(false);
       const pair = error.code === "INVALID_EMAIL_OR_PASSWORD";
@@ -94,14 +50,14 @@ function SignInForm({ busy, setBusy, onSignedIn }: { busy: boolean; setBusy: (bu
       return;
     }
     rememberSignInMethod("email");
-    onSignedIn(data?.user?.name ?? "");
-    setBusy(false);
+    // The button stays busy through the warp; the workspace arrives out of it.
+    await launchWarp(() => navigate({ to: "/", replace: true }));
   }
 
   const clear = () => (errors.email || errors.password || errors.pair) && setErrors({});
 
   return (
-    <>
+    <div className="flex flex-col gap-(--auth-gap)">
       <AuthHeading title="Welcome back" sub="Sign in to pick up where your agents left off." />
       <GoogleButton label="Continue with Google" className="enter-rise w-full" style={delay(80)} />
       <Divider className="enter-fade" style={delay(120)}>
@@ -135,9 +91,9 @@ function SignInForm({ busy, setBusy, onSignedIn }: { busy: boolean; setBusy: (bu
             className="enter-rise"
             style={delay(175)}
             labelAside={
-              <Link to="/sign-in/code" search={email ? { email: email.trim() } : {}} className={quietLinkClass}>
+              <AuthLink to="/sign-in/code" search={email ? { email: email.trim() } : {}} className={quietLinkClass}>
                 Email me a code instead
-              </Link>
+              </AuthLink>
             }
           >
             <PasswordInput
@@ -160,10 +116,10 @@ function SignInForm({ busy, setBusy, onSignedIn }: { busy: boolean; setBusy: (bu
 
       <p className="enter-fade mt-1 text-center text-[13.5px] text-ink-secondary" style={delay(240)}>
         New to oryxa?{" "}
-        <Link to="/sign-up" className={linkClass}>
+        <AuthLink to="/sign-up" className={linkClass}>
           Create an account
-        </Link>
+        </AuthLink>
       </p>
-    </>
+    </div>
   );
 }

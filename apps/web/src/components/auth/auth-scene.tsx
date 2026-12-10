@@ -1,31 +1,48 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { cn } from "../../lib/cn";
-import { pickScene, type SceneSet } from "../../lib/scenes";
+import { pickScene, sceneCopy, type PickedScene, type SceneSet } from "../../lib/scenes";
+import { Streaks } from "../streaks";
 
-export interface AuthSceneProps {
-  /** Which picture set to draw from (lib/scenes.ts). */
+export interface SceneLayerState {
+  id: number;
   set: SceneSet;
-  /** Floating glass note, top right: Atlas (the pearl orb) and one line. */
-  pill: { title: ReactNode; sub: ReactNode };
-  headline: ReactNode;
-  sub: ReactNode;
+  /** idle: first page (staged entrance); enter / leave: a scene transition. */
+  phase: "idle" | "enter" | "leave";
 }
 
 /**
- * The right side of the auth screens: a space picture, masked into the black
- * form side, with a dark veil at the bottom for the headline. Without
- * VITE_SCENE_BASE_URL the CSS starfield stands in. Hidden under 860px.
+ * The right side of the auth screens. Scenes are stacked layers so the old
+ * one can recede while the new one arrives (motion.css › Scene transitions),
+ * with a short star burst from the centre between them. `accelerate` runs
+ * the light-speed zoom. Hidden under 860px.
  */
-export function AuthScene({ set, pill, headline, sub }: AuthSceneProps) {
-  // Picked after mount: one picture per visit, and server and client agree
-  // on the first render (the starfield), so hydration never mismatches.
-  const [picture, setPicture] = useState<ReturnType<typeof pickScene>>(null);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => setPicture(pickScene(set)), [set]);
-
+export function SceneStage({ layers, accelerate }: { layers: SceneLayerState[]; accelerate: boolean }) {
+  const top = layers[layers.length - 1];
   return (
     <aside className="absolute inset-y-0 right-0 left-(--auth-scene-inset) max-[860px]:hidden">
-      <div className="auth-scene enter-scene">
+      <div className={cn("auth-scene", accelerate && "warp-scene-accelerate")}>
+        {layers.map((layer) => (
+          <SceneLayer key={layer.id} layer={layer} />
+        ))}
+        {top && top.phase === "enter" ? <Streaks key={top.id} variant="burst" /> : null}
+      </div>
+    </aside>
+  );
+}
+
+function SceneLayer({ layer }: { layer: SceneLayerState }) {
+  // Picked after mount so server and client agree on the first render (the
+  // starfield). The pick is remembered per visit, so a picture preloaded on
+  // hover is the one that shows.
+  const [picture, setPicture] = useState<PickedScene | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => setPicture(pickScene(layer.set)), [layer.set]);
+  const copy = sceneCopy[layer.set];
+  const leaving = layer.phase === "leave";
+
+  return (
+    <div className={cn("scene-layer", layer.phase === "idle" && "enter-scene")} data-phase={layer.phase} aria-hidden={leaving || undefined}>
+      <div className="auth-scene__space">
         <div className="auth-scene__nebula" />
         <div className="auth-scene__stars" />
         {picture ? (
@@ -43,24 +60,29 @@ export function AuthScene({ set, pill, headline, sub }: AuthSceneProps) {
         <div className="auth-scene__veil" />
       </div>
 
-      <div
-        className="surface-glass enter-rise absolute top-10 right-10 z-10 flex items-center gap-3 rounded-full py-2 ps-2 pe-5"
-        style={{ "--d": "300ms" } as CSSProperties}
-      >
-        <span aria-hidden className="size-11 shrink-0 rounded-full bg-(image:--orb-atlas) shadow-orb" />
-        <p className="flex flex-col text-[14px] leading-[1.35]">
-          <b className="font-semibold text-ink-strong">{pill.title}</b>
-          <span className="text-[13px] text-ink-secondary">{pill.sub}</span>
-        </p>
-      </div>
+      <div className="scene-copy">
+        <div
+          className="surface-glass enter-rise absolute top-10 right-10 z-10 flex items-center gap-3 rounded-full py-2 ps-2 pe-5"
+          style={{ "--d": "300ms" } as CSSProperties}
+        >
+          <span aria-hidden className="size-11 shrink-0 rounded-full bg-(image:--orb-atlas) shadow-orb" />
+          <p className="flex flex-col text-[14px] leading-[1.35]">
+            <b className="font-semibold text-ink-strong">{copy.pill.title}</b>
+            <span className="text-[13px] text-ink-secondary">
+              {copy.pill.attention ? <span className="text-attention">{copy.pill.attention} </span> : null}
+              {copy.pill.sub}
+            </span>
+          </p>
+        </div>
 
-      <div
-        className="enter-rise absolute right-14 bottom-12 z-10 flex max-w-[460px] flex-col items-end gap-1.5 text-end"
-        style={{ "--d": "380ms" } as CSSProperties}
-      >
-        <p className="text-[32px] leading-[1.15] font-medium tracking-[-0.03em] text-balance text-ink-strong">{headline}</p>
-        <p className="text-[15px] text-pretty text-ink-on-scene">{sub}</p>
+        <div
+          className="enter-rise absolute right-14 bottom-12 z-10 flex max-w-[460px] flex-col items-end gap-1.5 text-end"
+          style={{ "--d": "380ms" } as CSSProperties}
+        >
+          <p className="text-[32px] leading-[1.15] font-medium tracking-[-0.03em] text-balance text-ink-strong">{copy.headline}</p>
+          <p className="text-[15px] text-pretty text-ink-on-scene">{copy.sub}</p>
+        </div>
       </div>
-    </aside>
+    </div>
   );
 }

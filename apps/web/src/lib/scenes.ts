@@ -1,7 +1,7 @@
 /**
- * Auth scene pictures. The files are the owner's "Space" set from the
- * "Oryxa Website Language" design system. They are NOT in this repo: the
- * repo is public and the sign-in sets aren't published yet. They load from
+ * Auth scenes. The pictures are the owner's "Space" set from the "Oryxa
+ * Website Language" design system. They are NOT in this repo: the repo is
+ * public and the sign-in sets aren't published yet. They load from
  * VITE_SCENE_BASE_URL (later R2/CDN), e.g.
  *   VITE_SCENE_BASE_URL=https://assets.example.com/scenes
  * When it's unset, the CSS starfield (styles/scene.css) is the scene.
@@ -27,16 +27,69 @@ export const sceneSets = {
 
 export type SceneSet = keyof typeof sceneSets;
 
+/** The words over each scene: the glass note (Atlas) and the headline. */
+export interface SceneCopy {
+  /** `attention` is drawn in gold before `sub`: only for things that need you. */
+  pill: { title: string; attention?: string; sub: string };
+  headline: string;
+  sub: string;
+}
+
+export const sceneCopy: Record<SceneSet, SceneCopy> = {
+  "sign-in": {
+    pill: { title: "Atlas kept watch", attention: "3 things", sub: "need you this morning" },
+    headline: "One crew. Every ask answered.",
+    sub: "Your team and its agents, in one place.",
+  },
+  "sign-up": {
+    pill: { title: "Atlas is ready", sub: "Say hi once you’re in" },
+    headline: "Hire your first agent in a minute.",
+    sub: "It learns your tools, then gets to work.",
+  },
+  code: {
+    pill: { title: "Nothing leaves without a yes", sub: "Atlas asks before it acts for you" },
+    headline: "Sign in without a password.",
+    sub: "A fresh code every time, sent to your inbox.",
+  },
+};
+
+/** Which scene each auth path shows; null for paths outside the auth pages. */
+export function sceneForPath(pathname: string): SceneSet | null {
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/sign-up") return "sign-up";
+  if (path === "/sign-in/code") return "code";
+  if (path === "/sign-in") return "sign-in";
+  return null;
+}
+
 export function sceneBaseUrl(): string | null {
   const base = (import.meta.env.VITE_SCENE_BASE_URL as string | undefined)?.trim();
   return base ? base.replace(/\/+$/, "") : null;
 }
 
-/** One picture from the set, or null when no base URL is configured. */
-export function pickScene(set: SceneSet, random: () => number = Math.random): (ScenePicture & { url: string }) | null {
+export type PickedScene = ScenePicture & { url: string };
+
+// One pick per set per visit, so a preloaded picture is the one we show.
+const picked = new Map<SceneSet, PickedScene>();
+
+/** The visit's picture for a set, or null when no base URL is configured. Browser only. */
+export function pickScene(set: SceneSet): PickedScene | null {
   const base = sceneBaseUrl();
   if (!base) return null;
+  const existing = picked.get(set);
+  if (existing) return existing;
   const pictures: ScenePicture[] = sceneSets[set];
-  const picture = pictures[Math.floor(random() * pictures.length)] ?? pictures[0]!;
-  return { ...picture, url: `${base}/${picture.file}` };
+  const picture = pictures[Math.floor(Math.random() * pictures.length)] ?? pictures[0]!;
+  const choice = { ...picture, url: `${base}/${picture.file}` };
+  picked.set(set, choice);
+  return choice;
+}
+
+/** Warm the cache for the scene a link leads to (call on hover / focus). */
+export function preloadScene(set: SceneSet) {
+  const scene = pickScene(set);
+  if (!scene) return;
+  const img = new Image();
+  img.decoding = "async";
+  img.src = scene.url;
 }

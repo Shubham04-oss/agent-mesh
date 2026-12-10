@@ -10,73 +10,84 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as AuthRouteImport } from './routes/_auth'
+import { Route as AuthSignUpRouteImport } from './routes/_auth/sign-up'
 import { Route as DevUiRouteImport } from './routes/dev.ui'
-import { Route as SignInIndexRouteImport } from './routes/sign-in/index'
-import { Route as SignInCodeRouteImport } from './routes/sign-in/code'
+import { Route as AuthSignInIndexRouteImport } from './routes/_auth/sign-in/index'
+import { Route as AuthSignInCodeRouteImport } from './routes/_auth/sign-in/code'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SignUpRoute = SignUpRouteImport.update({
+const AuthRoute = AuthRouteImport.update({
+  id: '/_auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthSignUpRoute = AuthSignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AuthRoute,
 } as any)
 const DevUiRoute = DevUiRouteImport.update({
   id: '/dev/ui',
   path: '/dev/ui',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SignInIndexRoute = SignInIndexRouteImport.update({
+const AuthSignInIndexRoute = AuthSignInIndexRouteImport.update({
   id: '/sign-in/',
   path: '/sign-in/',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AuthRoute,
 } as any)
-const SignInCodeRoute = SignInCodeRouteImport.update({
+const AuthSignInCodeRoute = AuthSignInCodeRouteImport.update({
   id: '/sign-in/code',
   path: '/sign-in/code',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AuthRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/sign-up': typeof SignUpRoute
+  '/sign-up': typeof AuthSignUpRoute
   '/dev/ui': typeof DevUiRoute
-  '/sign-in/code': typeof SignInCodeRoute
-  '/sign-in/': typeof SignInIndexRoute
+  '/sign-in/code': typeof AuthSignInCodeRoute
+  '/sign-in/': typeof AuthSignInIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/sign-up': typeof SignUpRoute
+  '/sign-up': typeof AuthSignUpRoute
   '/dev/ui': typeof DevUiRoute
-  '/sign-in/code': typeof SignInCodeRoute
-  '/sign-in': typeof SignInIndexRoute
+  '/sign-in/code': typeof AuthSignInCodeRoute
+  '/sign-in': typeof AuthSignInIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/sign-up': typeof SignUpRoute
+  '/_auth': typeof AuthRouteWithChildren
+  '/_auth/sign-up': typeof AuthSignUpRoute
   '/dev/ui': typeof DevUiRoute
-  '/sign-in/code': typeof SignInCodeRoute
-  '/sign-in/': typeof SignInIndexRoute
+  '/_auth/sign-in/code': typeof AuthSignInCodeRoute
+  '/_auth/sign-in/': typeof AuthSignInIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths: '/' | '/sign-up' | '/dev/ui' | '/sign-in/code' | '/sign-in/'
   fileRoutesByTo: FileRoutesByTo
   to: '/' | '/sign-up' | '/dev/ui' | '/sign-in/code' | '/sign-in'
-  id: '__root__' | '/' | '/sign-up' | '/dev/ui' | '/sign-in/code' | '/sign-in/'
+  id:
+    | '__root__'
+    | '/'
+    | '/_auth'
+    | '/_auth/sign-up'
+    | '/dev/ui'
+    | '/_auth/sign-in/code'
+    | '/_auth/sign-in/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  SignUpRoute: typeof SignUpRoute
+  AuthRoute: typeof AuthRouteWithChildren
   DevUiRoute: typeof DevUiRoute
-  SignInCodeRoute: typeof SignInCodeRoute
-  SignInIndexRoute: typeof SignInIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -88,12 +99,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/sign-up': {
-      id: '/sign-up'
+    '/_auth': {
+      id: '/_auth'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_auth/sign-up': {
+      id: '/_auth/sign-up'
       path: '/sign-up'
       fullPath: '/sign-up'
-      preLoaderRoute: typeof SignUpRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AuthSignUpRouteImport
+      parentRoute: typeof AuthRoute
     }
     '/dev/ui': {
       id: '/dev/ui'
@@ -102,29 +120,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DevUiRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/sign-in/': {
-      id: '/sign-in/'
+    '/_auth/sign-in/': {
+      id: '/_auth/sign-in/'
       path: '/sign-in'
       fullPath: '/sign-in/'
-      preLoaderRoute: typeof SignInIndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AuthSignInIndexRouteImport
+      parentRoute: typeof AuthRoute
     }
-    '/sign-in/code': {
-      id: '/sign-in/code'
+    '/_auth/sign-in/code': {
+      id: '/_auth/sign-in/code'
       path: '/sign-in/code'
       fullPath: '/sign-in/code'
-      preLoaderRoute: typeof SignInCodeRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AuthSignInCodeRouteImport
+      parentRoute: typeof AuthRoute
     }
   }
 }
 
+interface AuthRouteChildren {
+  AuthSignUpRoute: typeof AuthSignUpRoute
+  AuthSignInCodeRoute: typeof AuthSignInCodeRoute
+  AuthSignInIndexRoute: typeof AuthSignInIndexRoute
+}
+
+const AuthRouteChildren: AuthRouteChildren = {
+  AuthSignUpRoute: AuthSignUpRoute,
+  AuthSignInCodeRoute: AuthSignInCodeRoute,
+  AuthSignInIndexRoute: AuthSignInIndexRoute,
+}
+
+const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  SignUpRoute: SignUpRoute,
+  AuthRoute: AuthRouteWithChildren,
   DevUiRoute: DevUiRoute,
-  SignInCodeRoute: SignInCodeRoute,
-  SignInIndexRoute: SignInIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
