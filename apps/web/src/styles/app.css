@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./motion.css";
+@import "./scene.css";
+
+/* Only role tokens exist as colours: the default palette is removed so a
+   stray `bg-zinc-800` fails the build instead of shipping. */
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans", "Plus Jakarta Sans Fallback", ui-sans-serif, system-ui, sans-serif;
+
+  --color-shell: var(--surface-shell);
+  --color-space: var(--surface-space);
+  --color-glass: var(--surface-glass);
+  --color-ghost: var(--surface-ghost);
+  --color-ghost-hover: var(--surface-ghost-hover);
+  --color-quiet-hover: var(--surface-quiet-hover);
+  --color-field: var(--surface-field);
+  --color-field-focus: var(--surface-field-focus);
+  --color-track: var(--surface-track);
+
+  --color-ink: var(--ink-primary);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-placeholder: var(--ink-placeholder);
+  --color-ink-inverse: var(--ink-inverse);
+
+  --color-hairline: var(--line-hairline);
+  --color-focus: var(--line-focus);
+
+  --color-agent: var(--accent-agent);
+  --color-attention: var(--accent-attention);
+  --color-live: var(--accent-live);
+  --color-danger: var(--accent-danger);
+
+  --radius-field: var(--radius-field);
+  --radius-surface: var(--radius-surface);
+  --radius-dialog: var(--radius-dialog);
+  --radius-item: var(--radius-item);
+
+  --shadow-primary: var(--shadow-primary);
+  --shadow-primary-hover: var(--shadow-primary-hover);
+  --shadow-ghost: var(--shadow-ghost);
+  --shadow-field: var(--shadow-field);
+  --shadow-field-focus: var(--shadow-field-focus);
+  --shadow-field-error: var(--shadow-field-error);
+  --shadow-glass: var(--shadow-glass);
+
+  --ease-smooth-out: var(--ease-smooth-out);
+  --ease-press: var(--press-ease);
+}
+
+/* Variants for user preferences Tailwind does not ship. */
+@custom-variant reduced-transparency (@media (prefers-reduced-transparency: reduce));
+
+@layer base {
+  html {
+    background: var(--surface-shell);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--surface-shell);
+  }
+  /* Taps fire immediately and never double-tap-zoom; pinch zoom stays. */
+  :where(button, a, label, input, summary, [role="button"], [role="switch"], [role="tab"]) {
+    touch-action: manipulation;
+  }
+  ::selection {
+    background: #a3b2f540;
+    color: var(--ink-primary);
+  }
+}
+
+@layer components {
+  /* Floating glass: pill, menu, toast, dialog. Reduced transparency swaps
+     the tokens to solid (tokens.css), so nothing else changes here. */
+  .surface-glass {
+    background: var(--surface-glass);
+    -webkit-backdrop-filter: var(--blur-glass);
+    backdrop-filter: var(--blur-glass);
+    box-shadow: var(--shadow-glass);
+    /* forced-colors drops box-shadow; this paints an edge instead */
+    border: 1px solid transparent;
+  }
+}

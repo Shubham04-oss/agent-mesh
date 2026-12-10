@@ -1,0 +1,119 @@
+/*
+ * Auth scene: a CSS stand-in for the owner's painted plates.
+ *
+ * Slot: <AuthScene art="/scenes/starry.webp" /> sets --scene-art, which
+ * paints over the starfield and nebula. Until real plates land, the
+ * starfield below is the art. Generated deterministically (seed 7) so the
+ * sky never changes between builds.
+ */
+.auth-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--surface-space);
+  /* fade the scene into the black form side, per the design */
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 34%);
+  mask-image: linear-gradient(90deg, transparent, #000 34%);
+}
+.auth-scene__stars {
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(0.62px 0.62px at 82px 38px, rgb(255 255 255 / 0.26) 50%, transparent 100%),
+    radial-gradient(0.53px 0.53px at 210px 137px, rgb(255 255 255 / 0.42) 50%, transparent 100%),
+    radial-gradient(0.51px 0.51px at 129px 54px, rgb(255 255 255 / 0.38) 50%, transparent 100%),
+    radial-gradient(0.53px 0.53px at 17px 61px, rgb(255 255 255 / 0.38) 50%, transparent 100%),
+    radial-gradient(0.54px 0.54px at 211px 144px, rgb(255 255 255 / 0.32) 50%, transparent 100%),
+    radial-gradient(0.78px 0.78px at 160px 149px, rgb(255 255 255 / 0.42) 50%, transparent 100%),
+    radial-gradient(0.79px 0.79px at 101px 12px, rgb(255 255 255 / 0.26) 50%, transparent 100%),
+    radial-gradient(0.63px 0.63px at 34px 74px, rgb(255 255 255 / 0.41) 50%, transparent 100%),
+    radial-gradient(0.67px 0.67px at 146px 78px, rgb(255 255 255 / 0.45) 50%, transparent 100%),
+    radial-gradient(0.67px 0.67px at 26px 148px, rgb(255 255 255 / 0.31) 50%, transparent 100%),
+    radial-gradient(0.71px 0.71px at 24px 140px, rgb(255 255 255 / 0.42) 50%, transparent 100%),
+    radial-gradient(0.65px 0.65px at 158px 52px, rgb(255 255 255 / 0.41) 50%, transparent 100%),
+    radial-gradient(0.64px 0.64px at 198px 80px, rgb(255 255 255 / 0.53) 50%, transparent 100%),
+    radial-gradient(0.57px 0.57px at 92px 76px, rgb(255 255 255 / 0.3) 50%, transparent 100%),
+    radial-gradient(0.93px 0.93px at 124px 41px, rgb(255 255 255 / 0.58) 50%, transparent 100%),
+    radial-gradient(0.82px 0.82px at 175px 229px, rgb(255 255 255 / 0.74) 50%, transparent 100%),
+    radial-gradient(0.87px 0.87px at 60px 262px, rgb(255 255 255 / 0.66) 50%, transparent 100%),
+    radial-gradient(0.87px 0.87px at 77px 250px, rgb(255 255 255 / 0.74) 50%, transparent 100%),
+    radial-gradient(0.93px 0.93px at 39px 285px, rgb(255 255 255 / 0.71) 50%, transparent 100%),
+    radial-gradient(0.98px 0.98px at 160px 174px, rgb(255 255 255 / 0.61) 50%, transparent 100%),
+    radial-gradient(0.73px 0.73px at 296px 233px, rgb(255 255 255 / 0.43) 50%, transparent 100%),
+    radial-gradient(0.98px 0.98px at 138px 242px, rgb(255 255 255 / 0.42) 50%, transparent 100%),
+    radial-gradient(0.93px 0.93px at 158px 331px, rgb(255 255 255 / 0.64) 50%, transparent 100%),
+    radial-gradient(0.99px 0.99px at 228px 145px, rgb(255 255 255 / 0.71) 50%, transparent 100%),
+    radial-gradient(1.47px 1.47px at 355px 23px, rgb(255 255 255 / 0.72) 50%, transparent 100%),
+    radial-gradient(1.03px 1.03px at 119px 505px, rgb(255 255 255 / 0.87) 50%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 132px 253px, rgb(255 255 255 / 0.92) 50%, transparent 100%),
+    radial-gradient(1.08px 1.08px at 508px 82px, rgb(255 255 255 / 0.74) 50%, transparent 100%),
+    radial-gradient(1.41px 1.41px at 284px 140px, rgb(255 255 255 / 0.9) 50%, transparent 100%),
+    radial-gradient(1.49px 1.49px at 285px 425px, rgb(255 255 255 / 0.84) 50%, transparent 100%);
+  background-size:
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    211px 211px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    347px 347px,
+    523px 523px,
+    523px 523px,
+    523px 523px,
+    523px 523px,
+    523px 523px,
+    523px 523px;
+}
+.auth-scene__nebula {
+  position: absolute;
+  inset: -10%;
+  background:
+    radial-gradient(ellipse 48% 38% at 68% 30%, rgb(118 86 214 / 0.16), transparent 70%),
+    radial-gradient(ellipse 40% 30% at 82% 58%, rgb(163 178 245 / 0.07), transparent 72%),
+    radial-gradient(ellipse 52% 34% at 46% 78%, rgb(138 84 52 / 0.12), transparent 70%),
+    radial-gradient(ellipse 30% 22% at 30% 40%, rgb(118 86 214 / 0.06), transparent 70%);
+}
+/* The painted plate, when provided, sits above the CSS sky. */
+.auth-scene__art {
+  position: absolute;
+  inset: 0;
+  background-image: var(--scene-art, none);
+  background-size: cover;
+  background-position: center;
+}
+/* Dark veil at the bottom so the headline reads on any plate. */
+.auth-scene__veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 45%, rgb(0 0 0 / 0.55) 72%, #000 100%);
+}
+/* Below desktop the scene is a short band above the form, fading down. */
+@media (max-width: 1023px) {
+  .auth-scene {
+    -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent);
+    mask-image: linear-gradient(180deg, #000 30%, transparent);
+  }
+  .auth-scene__veil { display: none; }
+}
+
+/* Faint glow at the top of the form side. */
+.auth-glow {
+  background: radial-gradient(50% 50% at 50% 50%, #ffffff0e, #ffffff04 45%, transparent 72%);
+}

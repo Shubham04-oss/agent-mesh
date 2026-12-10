@@ -2,6 +2,8 @@
 
 Read this before editing any file in this repository. Multiple coding agents work in parallel across workspaces; breaking these invariants causes cross-PR conflicts.
 
+Before building or changing UI in `apps/web`, read [`DESIGN.md`](./DESIGN.md) (tokens, components, motion, accessibility floor).
+
 ## 1. Storage Boundaries (Strict)
 * **AWS Postgres (`packages/db`)** is strictly the relational source of truth:
   * Auth & Tenancy (Better Auth): `user`, `session`, `account`, `verification`, `organization` (`workos_organization_id`), `member`, `team` (`human` | `hybrid` | `agentic`), `team_member`, `invitation`, `sso_provider`.

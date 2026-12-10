@@ -1,0 +1,213 @@
+/*
+ * Motion tokens and recipes.
+ *
+ * The shared scale and the per-recipe variables come from transitions.dev
+ * (`_root.css`, skill `transitions-dev`); only the recipes this app uses are
+ * included. Reference a token by usage, not by number: a dropdown close is
+ * --duration-quick even when a design says 160ms. See DESIGN.md › Motion.
+ */
+
+:root {
+  /* Durations */
+  --duration-stagger: 40ms; /* per-item stagger offset */
+  --duration-micro: 80ms; /* tooltip/path delay, shake segment */
+  --duration-quick: 150ms; /* modal/dropdown close, text swap, tooltip appear */
+  --duration-fast: 250ms; /* icon swap, dropdown/modal open, tabs sliding, page slide */
+  --duration-medium: 350ms; /* panel close, toast close */
+  --duration-slow: 400ms; /* panel open, skeleton reveal */
+  --duration-very-slow: 500ms; /* emphasis moments, success check */
+
+  /* Easings */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1); /* open + close, slide, resize */
+  --ease-in-out: ease-in-out; /* icon swap, text swap, text reveal */
+  --ease-out: ease-out; /* tooltip, colour + shadow changes */
+  --ease-linear: linear; /* spinners, shimmer */
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1); /* badge pop */
+
+  /* Distances */
+  --distance-micro: 4px; /* text swap */
+  --distance-small: 6px; /* error shake (small segment) */
+  --distance-base: 8px; /* page slide */
+  --distance-medium: 12px; /* text reveal */
+
+  /* Scales */
+  --scale-large: 0.96; /* modal open / close */
+  --scale-medium: 0.97; /* dropdown open */
+  --scale-small: 0.98; /* tooltip open */
+  --scale-tiny: 0.99; /* dropdown close */
+
+  /* Blur */
+  --blur-small: 2px;
+  --blur-medium: 3px;
+  --blur-large: 8px;
+
+  /* Press feedback (owner's sign-in design: 0.97 over 160ms) */
+  --press-scale: 0.97;
+  --press-duration: 160ms;
+  --press-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Error state shake (transitions.dev #12) */
+  --shake-distance: 6px;
+  --shake-overshoot: 4px;
+  --shake-dur-a: 80ms;
+  --shake-dur-b: 60ms;
+  --shake-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --revert-dur: 280ms;
+
+  /* Success check (transitions.dev #10) */
+  --check-opacity-dur: 500ms;
+  --check-rotate-dur: 500ms;
+  --check-rotate-from: 80deg;
+  --check-bob-dur: 500ms;
+  --check-y-amount: 40px;
+  --check-blur-dur: 500ms;
+  --check-blur-from: 10px;
+  --check-path-dur: 500ms;
+  --check-path-delay: 80ms;
+  --check-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-opacity: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-rotate: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-bob: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --check-ease-path: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Toggle (transitions.dev #27); travel = track 36 - thumb 16 - 2 * inset 2 */
+  --toggle-dur: 350ms;
+  --toggle-travel: 16px;
+  --toggle-ov1: 1px;
+  --toggle-ov2: 0px;
+  --toggle-track: 150ms;
+  --toggle-ease: cubic-bezier(0.34, 1.35, 0.64, 1);
+
+  /* Tabs sliding (transitions.dev #16) */
+  --tabs-dur: 250ms;
+  --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Menu dropdown (transitions.dev #05) */
+  --dropdown-open-dur: 250ms;
+  --dropdown-close-dur: 150ms;
+  --dropdown-pre-scale: 0.97;
+  --dropdown-closing-scale: 0.99;
+  --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Modal open / close (transitions.dev #06) */
+  --modal-open-dur: 250ms;
+  --modal-close-dur: 150ms;
+  --modal-scale: 0.96;
+  --modal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Tooltip (transitions.dev #17): delayed fade + scale in, near-instant out */
+  --tt-in-dur: 150ms;
+  --tt-out-dur: 50ms;
+  --tt-scale: 0.98;
+  --tt-in-ease: ease-out;
+  --tt-out-ease: ease-out;
+
+  /* Toast (transitions.dev #22) */
+  --toast-open: 350ms;
+  --toast-close: 250ms;
+}
+
+/* ── Error state shake (transitions.dev #12) ─────────────────── */
+/* .t-input owns the visible edge. The error colour itself lives in the
+   component; this rule only owns the tween and the shake. */
+.t-input {
+  transition:
+    background-color var(--duration-quick) var(--ease-out),
+    box-shadow var(--duration-quick) var(--ease-out);
+}
+.t-input.is-shaking {
+  animation: t-input-shake calc(var(--shake-dur-a) * 2 + var(--shake-dur-b) * 2) linear;
+}
+@keyframes t-input-shake {
+  0% { transform: translateX(0); animation-timing-function: var(--shake-ease); }
+  28.57% { transform: translateX(var(--shake-distance)); animation-timing-function: var(--shake-ease); }
+  57.14% { transform: translateX(calc(var(--shake-distance) * -1)); animation-timing-function: var(--shake-ease); }
+  78.57% { transform: translateX(var(--shake-overshoot)); animation-timing-function: var(--shake-ease); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-input { animation: none !important; transform: none !important; }
+}
+
+/* ── Success check (transitions.dev #10) ─────────────────────── */
+.t-success-check {
+  display: inline-block;
+  transform-origin: center;
+  opacity: 0;
+}
+.t-success-check svg { display: block; overflow: visible; }
+/* 23 = ceil(getTotalLength()) + 1 of the check path in components/ui/success-check.tsx */
+.t-success-check svg path { stroke-dasharray: 23; stroke-dashoffset: 23; }
+.t-success-check[data-state="in"] {
+  animation:
+    t-check-fade var(--check-opacity-dur) var(--check-ease-opacity) forwards,
+    t-check-rotate var(--check-rotate-dur) var(--check-ease-rotate) forwards,
+    t-check-blur var(--check-blur-dur) var(--check-ease-out) forwards,
+    t-check-bob var(--check-bob-dur) var(--check-ease-bob) forwards;
+}
+.t-success-check[data-state="in"] svg path {
+  animation: t-check-draw var(--check-path-dur) var(--check-ease-path) var(--check-path-delay, 0ms) forwards;
+}
+@keyframes t-check-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes t-check-rotate { from { transform: rotate(var(--check-rotate-from)); } to { transform: rotate(0deg); } }
+@keyframes t-check-blur { from { filter: blur(var(--check-blur-from)); } to { filter: blur(0); } }
+@keyframes t-check-bob { from { translate: 0 var(--check-y-amount); } to { translate: 0 0; } }
+@keyframes t-check-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .t-success-check[data-state="in"] { animation: t-check-fade var(--duration-quick) var(--ease-out) forwards !important; }
+  .t-success-check svg path { animation: none !important; stroke-dashoffset: 0 !important; }
+}
+
+/* ── Toggle (transitions.dev #27), on Base UI Switch data attributes ── */
+.t-toggle { transition: background-color var(--toggle-track) var(--ease-out); }
+.t-toggle-thumb { translate: 0 0; }
+.t-toggle[data-checked] .t-toggle-thumb { translate: var(--toggle-travel) 0; }
+.t-toggle.is-init[data-checked] .t-toggle-thumb { animation: t-toggle-on var(--toggle-dur) var(--toggle-ease) both; }
+.t-toggle.is-init[data-unchecked] .t-toggle-thumb { animation: t-toggle-off var(--toggle-dur) var(--toggle-ease) both; }
+@keyframes t-toggle-on {
+  0% { translate: 0 0; }
+  55% { translate: calc(var(--toggle-travel) + var(--toggle-ov1)) 0; }
+  80% { translate: calc(var(--toggle-travel) - var(--toggle-ov2)) 0; }
+  100% { translate: var(--toggle-travel) 0; }
+}
+@keyframes t-toggle-off {
+  0% { translate: var(--toggle-travel) 0; }
+  55% { translate: calc(0px - var(--toggle-ov1)) 0; }
+  80% { translate: var(--toggle-ov2) 0; }
+  100% { translate: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-toggle-thumb { animation: none !important; }
+}
+
+/* ── Global reduced-motion floor ─────────────────────────────── */
+/* Anything that travels, scales or blurs must also gate itself; this floor
+   catches stragglers. Opacity fades and the press scale are allowed. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* OTP fake caret: a steady blink, like the system caret. */
+@keyframes caret-blink {
+  0%, 70%, 100% { opacity: 1; }
+  20%, 50% { opacity: 0; }
+}
+
+/* Auth page entrance (better-motion staged entrance): logo, heading, form
+   rise 12px out of a 4px blur, 100ms apart, once per page load. Pure CSS so
+   it runs from the server-rendered HTML. Reduced motion: opacity only. */
+.auth-enter {
+  animation: auth-enter 300ms var(--ease-smooth-out) both;
+  animation-delay: calc(var(--i, 0) * 100ms);
+}
+@keyframes auth-enter {
+  from { opacity: 0; filter: blur(4px); translate: 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-enter { animation-name: auth-enter-fade; }
+  @keyframes auth-enter-fade { from { opacity: 0; } }
+}
