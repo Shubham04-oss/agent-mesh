@@ -125,6 +125,11 @@ Sources: tokens live in `apps/web/src/styles/tokens.css` (color, surface, radius
 
   Errors stay until the user edits the field.
   Why: better-accessibility. Errors that vanish on a timer can't be read.
+- **Never reveal whether an account exists.** A failed password sign-in reads "That email and password don’t match." followed by "No account yet? **Create one**", for every failure.
+  - The link goes to /sign-up and carries the typed email over in sessionStorage (`lib/email-handoff.ts`), read once and cleared, never in the URL.
+  - No endpoint or copy may say "no account for this email".
+
+  Why: telling a wrong password apart from an unknown email lets anyone probe which emails have accounts (owner's decision, 2026-12-10).
 - **Every field gets `autocomplete`, the right `type` and `inputMode`, and allows paste.** One-time codes use `autocomplete="one-time-code"`.
 - **Copy voice:** short, plain, sentence case. No exclamation marks, no emoji. Errors say what happened and what to do: "That code didn’t work. Check the email and try again." Use typographic apostrophes (’).
 

@@ -8,6 +8,7 @@ import { authClient, describeAuthError } from "../../../lib/auth-client";
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../../lib/warp";
+import { handOffEmail } from "../../../lib/email-handoff";
 
 export const Route = createFileRoute("/_auth/sign-in/")({
   head: () => ({ meta: [{ title: "Sign in · oryxa" }] }),
@@ -86,6 +87,19 @@ function SignInPage() {
           <Field
             label="Password"
             error={errors.password ?? errors.pair}
+            // Better Auth answers the same for a wrong password and an unknown
+            // email (so nobody can probe which emails have accounts); we never
+            // say which. We always offer sign-up instead.
+            errorAction={
+              errors.pair ? (
+                <>
+                  No account yet?{" "}
+                  <AuthLink to="/sign-up" className={linkClass} onNavigate={() => handOffEmail(email)}>
+                    Create one
+                  </AuthLink>
+                </>
+              ) : undefined
+            }
             errorKey={attempt}
             shake={!errors.pair}
             className="enter-rise"

@@ -27,7 +27,7 @@ export function describeAuthError(error: AuthError | null | undefined): string {
   if (!error) return "Something went wrong. Try again.";
   switch (error.code) {
     case "INVALID_EMAIL_OR_PASSWORD":
-      return "That email and password don’t match. Try again, or email yourself a code.";
+      return "That email and password don’t match.";
     case "INVALID_EMAIL":
       return "Enter a valid email address.";
     case "USER_ALREADY_EXISTS":

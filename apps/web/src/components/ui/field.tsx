@@ -63,6 +63,8 @@ export interface FieldProps {
   help?: ReactNode;
   /** The message shown under this field. */
   error?: string | null;
+  /** A next step shown after the error, e.g. a "Create one" link. */
+  errorAction?: ReactNode;
   /** Marks the control invalid without a message of its own (the message is on a sibling field). */
   invalid?: boolean;
   /** Bump to replay the shake and re-announce a repeated error. */
@@ -81,7 +83,7 @@ export interface FieldProps {
  * announced even while focus is already in the field. The slot opens with a
  * grid-rows reveal (250ms) and the text fades in (280ms), so nothing jumps.
  */
-export function Field({ label, labelAside, help, error, invalid, errorKey = 0, shake = true, id: idProp, className, style, children }: FieldProps) {
+export function Field({ label, labelAside, help, error, errorAction, invalid, errorKey = 0, shake = true, id: idProp, className, style, children }: FieldProps) {
   const autoId = useId();
   const id = idProp ?? `field${autoId}`;
   const messageId = `${id}-message`;
@@ -123,6 +125,7 @@ export function Field({ label, labelAside, help, error, invalid, errorKey = 0, s
           >
             <span className="msg-text" data-shown={Boolean(message)}>
               {announced}
+              {error && errorAction ? <span className="text-ink-secondary"> {errorAction}</span> : null}
             </span>
           </p>
         </div>

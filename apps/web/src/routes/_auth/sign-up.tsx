@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { AuthHeading, AuthLink, delay } from "../../components/auth/auth-shell";
 import { GoogleButton } from "../../components/auth/google-button";
@@ -9,6 +9,7 @@ import { authClient, describeAuthError } from "../../lib/auth-client";
 import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../lib/warp";
+import { takeHandedOffEmail } from "../../lib/email-handoff";
 
 export const Route = createFileRoute("/_auth/sign-up")({
   head: () => ({ meta: [{ title: "Create your account · oryxa" }] }),
@@ -31,6 +32,12 @@ function SignUpPage() {
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   useRedirectIfSignedIn({ enabled: !busy });
+
+  // An email typed on sign-in ("No account yet? Create one") carries over.
+  useEffect(() => {
+    const handedOff = takeHandedOffEmail();
+    if (handedOff) setEmail(handedOff);
+  }, []);
 
   function clear(key: keyof Errors) {
     if (errors[key]) setErrors((x) => ({ ...x, [key]: undefined }));
