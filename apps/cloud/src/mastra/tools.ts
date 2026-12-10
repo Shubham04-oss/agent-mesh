@@ -4,6 +4,11 @@ import { schema } from "@agent-mesh/db";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
 import { withDb } from "../auth.js";
 import { requireMeshContext } from "./context.js";
+import {
+  listAgentHomeFiles,
+  readAgentHomeFile,
+  writeAgentHomeFile,
+} from "./home.js";
 
 /**
  * Lists every agent, team, live daemon status, and peer grant inside the caller's organization.
@@ -65,7 +70,8 @@ export const listOrgAgentsTool = createTool({
             kind: agent.kind,
             runtimeType: agent.runtimeType,
             defaultProvider: agent.defaultProvider,
-            online: Boolean(status.online),
+            online:
+              agent.runtimeType === "cloudflare_mastra" || Boolean(status.online),
             offlineQueueDepth: status.offlineQueueDepth ?? 0,
           };
         } catch {
@@ -75,7 +81,7 @@ export const listOrgAgentsTool = createTool({
             kind: agent.kind,
             runtimeType: agent.runtimeType,
             defaultProvider: agent.defaultProvider,
-            online: false,
+            online: agent.runtimeType === "cloudflare_mastra",
             offlineQueueDepth: 0,
           };
         }
@@ -102,21 +108,24 @@ export const listOrgAgentsTool = createTool({
 export const dispatchToAgentTool = createTool({
   id: "dispatch-to-agent",
   description:
-    "Delegate a scoped task or question to another personal or team agent in the same organization. If its local daemon is offline, the task queues durably in its AgentActorDO inbox.",
+    "Ask a scoped question or delegate work to another personal or team agent in the same organization. Web-based agents answer live immediately (respecting agent_grants, memory boundaries, and hop depth <= 5); connected local daemons receive live task dispatch.",
   inputSchema: z.object({
-    targetAgentId: z.string().min(1).describe("The target agent ID (e.g. agent-alice)"),
-    prompt: z.string().min(1).describe("Clear, scoped instructions for the target agent"),
+    targetAgentId: z.string().min(1).describe("The target agent ID (e.g. agent-bob)"),
+    prompt: z.string().min(1).describe("Clear, scoped question or instructions for the target agent"),
     provider: z.enum(["claude", "codex", "gemini", "mastra"]).optional(),
   }),
   outputSchema: z.object({
     ok: z.boolean(),
+    mode: z.enum(["live_reply", "daemon_dispatched", "queued_offline"]).optional(),
     taskId: z.string().optional(),
+    threadId: z.string().optional(),
     delivered: z.boolean().optional(),
     queued: z.boolean().optional(),
+    reply: z.string().optional(),
     error: z.string().optional(),
   }),
   execute: async ({ targetAgentId, prompt, provider }, { requestContext }) => {
-    const { env, organizationId, agentId, taskId, hopDepth } =
+    const { env, runPeerTurn, organizationId, agentId, taskId, userId, hopDepth } =
       requireMeshContext(requestContext);
 
     const nextHop = hopDepth + 1;
@@ -134,7 +143,12 @@ export const dispatchToAgentTool = createTool({
           where: (a, { eq }) => eq(a.id, agentId),
         }),
         db.query.agents.findFirst({
-          columns: { id: true, organizationId: true, defaultProvider: true },
+          columns: {
+            id: true,
+            organizationId: true,
+            defaultProvider: true,
+            runtimeType: true,
+          },
           where: (a, { eq }) => eq(a.id, targetAgentId),
         }),
       ]);
@@ -168,6 +182,7 @@ export const dispatchToAgentTool = createTool({
         return {
           allowed: true as const,
           defaultProvider: target.defaultProvider,
+          runtimeType: target.runtimeType,
           memoryBoundary: matched.memoryBoundary,
         };
       }
@@ -175,6 +190,7 @@ export const dispatchToAgentTool = createTool({
       return {
         allowed: true as const,
         defaultProvider: target.defaultProvider,
+        runtimeType: target.runtimeType,
         memoryBoundary: "work_only" as const,
       };
     });
@@ -185,6 +201,46 @@ export const dispatchToAgentTool = createTool({
 
     const childTaskId = `mesh_${crypto.randomUUID()}`;
     const stub = env.AGENT_ACTOR.get(env.AGENT_ACTOR.idFromName(targetAgentId));
+
+    // Web-first: if target is cloud/web Mastra (or no local daemon is connected), run target live and return its answer.
+    let daemonOnline = false;
+    if (check.runtimeType !== "cloudflare_mastra") {
+      try {
+        const statusRes = await stub.fetch("https://agent-actor/status");
+        const status = (await statusRes.json()) as { online?: boolean };
+        daemonOnline = Boolean(status.online);
+      } catch {
+        daemonOnline = false;
+      }
+    }
+
+    if (runPeerTurn && (check.runtimeType === "cloudflare_mastra" || !daemonOnline)) {
+      const peerThreadId = `peer_${[agentId, targetAgentId].sort().join("__")}`;
+      const peerResult = await runPeerTurn({
+        env,
+        organizationId,
+        agentId: targetAgentId,
+        threadId: peerThreadId,
+        prompt: `[Request from ${agentId} | memoryBoundary=${check.memoryBoundary}]\n${prompt}`,
+        userId,
+        taskId: childTaskId,
+        hopDepth: nextHop,
+        memoryBoundary: check.memoryBoundary,
+        incomingRole: "peer_agent",
+        senderAgentId: agentId,
+      });
+
+      return {
+        ok: true,
+        mode: "live_reply" as const,
+        taskId: childTaskId,
+        threadId: peerThreadId,
+        delivered: true,
+        queued: false,
+        reply: peerResult.output,
+      };
+    }
+
     const result = await stub.dispatchTask({
       type: "task.dispatch",
       taskId: childTaskId,
@@ -202,6 +258,7 @@ export const dispatchToAgentTool = createTool({
 
     return {
       ok: true,
+      mode: result.delivered ? ("daemon_dispatched" as const) : ("queued_offline" as const),
       taskId: childTaskId,
       delivered: result.delivered,
       queued: result.queued,
@@ -406,10 +463,99 @@ export const requestHumanApprovalTool = createTool({
   },
 });
 
+/**
+ * Lists files inside this agent's persistent R2 home (`AGENT.md`, `MEMORY.md`, `workspace/*`, `skills/*`).
+ */
+export const listHomeFilesTool = createTool({
+  id: "list-home-files",
+  description:
+    "List files in your persistent cloud home (AGENT.md, MEMORY.md, workspace notes, and skills).",
+  inputSchema: z.object({}),
+  outputSchema: z.object({
+    agentId: z.string(),
+    files: z.array(
+      z.object({
+        path: z.string(),
+        size: z.number(),
+        uploaded: z.string().optional(),
+      }),
+    ),
+  }),
+  execute: async (_input, { requestContext }) => {
+    const { env, agentId, memoryBoundary } = requireMeshContext(requestContext);
+    const files = await listAgentHomeFiles(env, agentId, memoryBoundary);
+    return { agentId, files };
+  },
+});
+
+/**
+ * Reads a file from this agent's persistent R2 home while honoring memoryBoundary.
+ */
+export const readHomeFileTool = createTool({
+  id: "read-home-file",
+  description:
+    "Read a file from your persistent cloud home (e.g. MEMORY.md, AGENT.md, workspace/notes.md).",
+  inputSchema: z.object({
+    path: z.string().min(1).describe("Relative path inside your home (e.g. MEMORY.md)"),
+  }),
+  outputSchema: z.object({
+    found: z.boolean(),
+    path: z.string(),
+    content: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ path }, { requestContext }) => {
+    const { env, agentId, memoryBoundary } = requireMeshContext(requestContext);
+    try {
+      return await readAgentHomeFile(env, agentId, path, memoryBoundary);
+    } catch (err) {
+      return {
+        found: false,
+        path,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+});
+
+/**
+ * Creates or updates a file in this agent's persistent R2 home (owner turns only; blocked on incoming peer calls).
+ */
+export const writeHomeFileTool = createTool({
+  id: "write-home-file",
+  description:
+    "Create or update a file in your persistent cloud home (e.g. update MEMORY.md with user preferences or save workspace/plan.md). Only allowed on direct owner turns.",
+  inputSchema: z.object({
+    path: z.string().min(1).describe("Relative path (e.g. MEMORY.md or workspace/notes.md)"),
+    content: z.string().describe("Full Markdown or text content to save"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    path: z.string(),
+    bytes: z.number().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ path, content }, { requestContext }) => {
+    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
+    try {
+      return await writeAgentHomeFile(env, agentId, path, content, hopDepth);
+    } catch (err) {
+      return {
+        ok: false,
+        path,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  },
+});
+
 export const meshCloudTools = {
   listOrgAgentsTool,
   dispatchToAgentTool,
   getThreadHistoryTool,
   triggerRoutineTool,
   requestHumanApprovalTool,
+  listHomeFilesTool,
+  readHomeFileTool,
+  writeHomeFileTool,
 };

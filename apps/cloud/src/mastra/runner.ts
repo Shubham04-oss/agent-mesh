@@ -4,7 +4,13 @@ import type { ChatMessageRecord } from "@agent-mesh/shared";
 import { withDb } from "../auth.js";
 import type { Env } from "../env.js";
 import { createMeshRequestContext } from "./context.js";
+import {
+  ensureDefaultAgentHomeInR2,
+  loadAgentHomeContextFromR2,
+} from "./home.js";
 import { createCloudMastra, DEFAULT_CLOUD_AGENT_MODEL } from "./index.js";
+
+export { loadAgentHomeContextFromR2 };
 
 export type MastraStreamEvent =
   | { type: "meta"; taskId: string; threadId: string; agentId: string; model: string }
@@ -30,38 +36,9 @@ export interface RunMastraTurnInput {
   taskId?: string;
   hopDepth?: number;
   memoryBoundary?: "none" | "work_only" | "team_shared";
+  incomingRole?: "user" | "peer_agent";
+  senderAgentId?: string | null;
   onEvent?: (event: MastraStreamEvent) => void | Promise<void>;
-}
-
-/**
- * Loads optional Eve-style `AGENT.md` and `MEMORY.md` files from Cloudflare R2 (`AGENT_STORAGE`)
- * so cloud Mastra agents share the exact same portable `/home/agent` brain as local BYOS VMs.
- */
-export async function loadAgentHomeContextFromR2(
-  env: Env,
-  agentId: string,
-  memoryBoundary: "none" | "work_only" | "team_shared",
-): Promise<string | undefined> {
-  const keys = [`agents/${agentId}/home/AGENT.md`];
-  if (memoryBoundary !== "none") {
-    keys.push(`agents/${agentId}/home/MEMORY.md`);
-  }
-
-  const parts: string[] = [];
-  for (const key of keys) {
-    try {
-      const obj = await env.AGENT_STORAGE.get(key);
-      if (obj) {
-        const text = (await obj.text()).trim();
-        if (text) {
-          parts.push(`### ${key.split("/").pop()}\n${text.slice(0, 6000)}`);
-        }
-      }
-    } catch {
-      // R2 home files are optional
-    }
-  }
-  return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
 export type ConversationMessage =
@@ -128,18 +105,42 @@ export async function runMastraTurn(input: RunMastraTurnInput): Promise<{
     priorHistory = [];
   }
 
+  // Load agent persona from Postgres and ensure starter R2 home exists
+  let agentName = input.agentId;
+  let agentKind = "personal";
+  try {
+    const agentRow = await withDb(input.env, (db) =>
+      db.query.agents.findFirst({
+        columns: { name: true, kind: true },
+        where: (a, { eq }) => eq(a.id, input.agentId),
+      }),
+    );
+    if (agentRow) {
+      agentName = agentRow.name;
+      agentKind = agentRow.kind;
+    }
+  } catch {
+    // Fallback to agentId when DB is unavailable in tests
+  }
+
+  await ensureDefaultAgentHomeInR2(input.env, {
+    agentId: input.agentId,
+    displayName: agentName,
+    kind: agentKind,
+  });
+
   const extraInstructions = await loadAgentHomeContextFromR2(
     input.env,
     input.agentId,
     memoryBoundary,
   );
 
-  // 2. Persist incoming user message in DO SQLite
+  // 2. Persist incoming turn in DO SQLite
   await actor.recordCloudTurn({
     threadId: input.threadId,
     taskId,
-    role: "user",
-    senderAgentId: null,
+    role: input.incomingRole ?? "user",
+    senderAgentId: input.senderAgentId ?? null,
     kind: "text",
     content: input.prompt,
     model: modelId,
@@ -153,18 +154,29 @@ export async function runMastraTurn(input: RunMastraTurnInput): Promise<{
     model: modelId,
   });
 
-  // 3. Stream Mastra agent with trusted RequestContext
-  const mastra = createCloudMastra(input.env, { extraInstructions });
-  const agent = mastra.getAgent("systemTriageAgent");
-  const requestContext = createMeshRequestContext(input.env, {
-    organizationId: input.organizationId,
+  // 3. Stream Mastra agent with trusted RequestContext (and peer runner for live agent-to-agent replies)
+  const mastra = createCloudMastra(input.env, {
     agentId: input.agentId,
-    threadId: input.threadId,
-    taskId,
-    userId: input.userId,
-    hopDepth: input.hopDepth ?? 0,
+    agentName,
+    agentKind,
+    isPeerCall: input.incomingRole === "peer_agent",
     memoryBoundary,
+    extraInstructions,
   });
+  const agent = mastra.getAgent("primaryAgent");
+  const requestContext = createMeshRequestContext(
+    input.env,
+    {
+      organizationId: input.organizationId,
+      agentId: input.agentId,
+      threadId: input.threadId,
+      taskId,
+      userId: input.userId,
+      hopDepth: input.hopDepth ?? 0,
+      memoryBoundary,
+    },
+    runMastraTurn,
+  );
 
   const messages = [
     ...priorHistory,

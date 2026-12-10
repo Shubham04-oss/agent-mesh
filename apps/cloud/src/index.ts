@@ -19,6 +19,12 @@ import {
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
+import {
+  ensureDefaultAgentHomeInR2,
+  listAgentHomeFiles,
+  readAgentHomeFile,
+  writeAgentHomeFile,
+} from "./mastra/home.js";
 import { runMastraTurn } from "./mastra/runner.js";
 import { AgentRoutineWorkflow } from "./workflows/agent-routine.js";
 
@@ -172,6 +178,161 @@ app.get("/ws/agent/:agentId", async (c) => {
   const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
   const stub = c.env.AGENT_ACTOR.get(actorId);
   return stub.fetch(new Request(url, c.req.raw));
+});
+
+// Returns (or auto-provisions) the signed-in user's single central personal agent for the active org.
+app.get("/api/me/agent", async (c) => {
+  const organizationId = c.get("organizationId");
+  const userId = c.get("userId");
+  if (!organizationId || !userId) {
+    return c.json({ error: "No active organization" }, 403);
+  }
+
+  const agent = await withDb(c.env, async (db) => {
+    const existing = await db.query.agents.findFirst({
+      where: (a, { and: andOp, eq: eqOp }) =>
+        andOp(
+          eqOp(a.organizationId, organizationId),
+          eqOp(a.ownerUserId, userId),
+          eqOp(a.kind, "personal"),
+        ),
+    });
+    if (existing) {
+      return existing;
+    }
+
+    const userRow = await db.query.user.findFirst({
+      columns: { id: true, name: true, email: true },
+      where: (u, { eq: eqOp }) => eqOp(u.id, userId),
+    });
+
+    // In dev playground on org-demo, let alice@acme.local claim seeded agent-alice once.
+    if (
+      c.env.ENVIRONMENT === "development" &&
+      organizationId === "org-demo" &&
+      userRow?.email.toLowerCase() === "alice@acme.local"
+    ) {
+      const seededAlice = await db.query.agents.findFirst({
+        where: (a, { eq: eqOp }) => eqOp(a.id, "agent-alice"),
+      });
+      if (seededAlice && !seededAlice.ownerUserId) {
+        await db
+          .update(schema.agents)
+          .set({
+            ownerUserId: userId,
+            runtimeType: "cloudflare_mastra",
+            defaultProvider: "mastra",
+          })
+          .where(eq(schema.agents.id, "agent-alice"));
+        // Also ensure seeded peer agent-bob runs web-first in dev playground
+        await db
+          .update(schema.agents)
+          .set({
+            runtimeType: "cloudflare_mastra",
+            defaultProvider: "mastra",
+          })
+          .where(eq(schema.agents.id, "agent-bob"));
+        return {
+          ...seededAlice,
+          ownerUserId: userId,
+          runtimeType: "cloudflare_mastra" as const,
+          defaultProvider: "mastra" as const,
+        };
+      }
+    }
+
+    const displayName = userRow?.name?.trim()
+      ? `${userRow.name.trim()}'s Agent`
+      : "My Personal Agent";
+    const safeSlug = `personal-${userId.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase().slice(0, 32)}`;
+    const agentId = `agent_${userId}`;
+
+    await db
+      .insert(schema.agents)
+      .values({
+        id: agentId,
+        organizationId,
+        ownerUserId: userId,
+        name: displayName,
+        slug: safeSlug,
+        kind: "personal",
+        runtimeType: "cloudflare_mastra",
+        defaultProvider: "mastra",
+        r2HomePrefix: `agents/${agentId}/home/`,
+      })
+      .onConflictDoNothing();
+
+    return db.query.agents.findFirst({
+      where: (a, { eq: eqOp }) => eqOp(a.id, agentId),
+    });
+  });
+
+  if (!agent) {
+    return c.json({ error: "Unable to resolve personal agent" }, 500);
+  }
+
+  await ensureDefaultAgentHomeInR2(c.env, {
+    agentId: agent.id,
+    displayName: agent.name,
+    kind: agent.kind,
+  });
+
+  return c.json({ agent });
+});
+
+// Inspect persistent R2 home files (`AGENT.md`, `MEMORY.md`, `workspace/*`) for an agent
+app.get("/api/agents/:agentId/home", async (c) => {
+  const agentId = c.req.param("agentId");
+  const files = await listAgentHomeFiles(c.env, agentId, "work_only");
+  const [agentMd, memoryMd] = await Promise.all([
+    readAgentHomeFile(c.env, agentId, "AGENT.md", "work_only"),
+    readAgentHomeFile(c.env, agentId, "MEMORY.md", "work_only"),
+  ]);
+  return c.json({
+    agentId,
+    files,
+    agentMarkdown: agentMd.content ?? "",
+    memoryMarkdown: memoryMd.content ?? "",
+  });
+});
+
+const UpdateHomeFileSchema = z.object({
+  path: z.string().min(1),
+  content: z.string(),
+});
+
+app.put("/api/agents/:agentId/home", async (c) => {
+  const agentId = c.req.param("agentId");
+  const userId = c.get("userId");
+  const parsed = UpdateHomeFileSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
+  }
+  const ownerUserId = await withDb(c.env, async (db) => {
+    const row = await db.query.agents.findFirst({
+      columns: { ownerUserId: true },
+      where: (a, { eq: eqOp }) => eqOp(a.id, agentId),
+    });
+    return row?.ownerUserId ?? null;
+  });
+  if (ownerUserId && ownerUserId !== userId) {
+    return c.json({ ok: false, error: "Forbidden: only the agent owner can edit home files" }, 403);
+  }
+  try {
+    const result = await writeAgentHomeFile(
+      c.env,
+      agentId,
+      parsed.data.path,
+      parsed.data.content,
+      0,
+    );
+    return c.json(result, result.ok ? 200 : 400);
+  } catch (err) {
+    return c.json(
+      { ok: false, error: err instanceof Error ? err.message : String(err) },
+      400,
+    );
+  }
 });
 
 // List all agents, teams, and peer grants for the session's active organization

@@ -16,11 +16,32 @@ export type MeshMastraContextMap = {
   memoryBoundary: "none" | "work_only" | "team_shared";
 };
 
+export type PeerTurnRunner = (input: {
+  env: Env;
+  organizationId: string;
+  agentId: string;
+  threadId: string;
+  prompt: string;
+  userId: string | null;
+  taskId: string;
+  hopDepth: number;
+  memoryBoundary: "none" | "work_only" | "team_shared";
+  incomingRole?: "user" | "peer_agent";
+  senderAgentId?: string | null;
+}) => Promise<{
+  taskId: string;
+  threadId: string;
+  output: string;
+  usage: { inputTokens: number; outputTokens: number; cachedTokens: number };
+}>;
+
 export const ENV_RAW_KEY = "mesh.env";
+export const PEER_RUNNER_RAW_KEY = "mesh.runPeerTurn";
 
 export function createMeshRequestContext(
   env: Env,
   values: MeshMastraContextMap,
+  runPeerTurn?: PeerTurnRunner,
 ): RequestContext<MeshMastraContextMap> {
   const ctx = new RequestContext<MeshMastraContextMap>();
   ctx.set("organizationId", values.organizationId);
@@ -31,16 +52,20 @@ export function createMeshRequestContext(
   ctx.set("hopDepth", values.hopDepth);
   ctx.set("memoryBoundary", values.memoryBoundary);
   ctx.setRaw(ENV_RAW_KEY, env);
+  if (runPeerTurn) {
+    ctx.setRaw(PEER_RUNNER_RAW_KEY, runPeerTurn);
+  }
   return ctx;
 }
 
 export function requireMeshContext(
   requestContext: RequestContext<any> | undefined,
-): { env: Env } & MeshMastraContextMap {
+): { env: Env; runPeerTurn?: PeerTurnRunner } & MeshMastraContextMap {
   if (!requestContext) {
     throw new Error("Missing Mastra RequestContext");
   }
   const env = requestContext.getRaw(ENV_RAW_KEY) as Env | undefined;
+  const runPeerTurn = requestContext.getRaw(PEER_RUNNER_RAW_KEY) as PeerTurnRunner | undefined;
   const organizationId = requestContext.get("organizationId") as string | undefined;
   const agentId = requestContext.get("agentId") as string | undefined;
   const threadId = requestContext.get("threadId") as string | undefined;
@@ -60,6 +85,7 @@ export function requireMeshContext(
 
   return {
     env,
+    runPeerTurn,
     organizationId,
     agentId,
     threadId,

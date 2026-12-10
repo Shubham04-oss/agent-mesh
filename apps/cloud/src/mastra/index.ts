@@ -8,9 +8,10 @@ import { meshCloudTools } from "./tools.js";
 export const DEFAULT_CLOUD_AGENT_MODEL = "claude-sonnet-5-5";
 
 export const BASE_SYSTEM_INSTRUCTIONS = [
-  "You are an always-on cloud agent operating inside the Agent Mesh network.",
-  "Use `listOrgAgentsTool` to inspect teammates' personal agents, team bots, and online/offline status before routing work.",
-  "Use `dispatchToAgentTool` to delegate scoped work or questions to teammate agents (tasks queue durably if their local laptop daemon is offline).",
+  "You are an always-on agent operating inside the Agent Mesh network.",
+  "You have your own persistent cloud workspace in R2 (`AGENT.md`, `MEMORY.md`, `workspace/*`, `skills/*`). Use `listHomeFilesTool`, `readHomeFileTool`, and `writeHomeFileTool` to remember durable user preferences, facts, active projects, and working notes across conversations.",
+  "Use `listOrgAgentsTool` to inspect teammates' personal agents, team bots, and online status before routing work.",
+  "Use `dispatchToAgentTool` to ask questions or delegate scoped work to teammates' agents; web-based agents reply live in real time while respecting `agent_grants` and memory boundaries.",
   "Use `getThreadHistoryTool` when you need context from an existing agent thread in this organization.",
   "Use `triggerRoutineTool` to start durable Cloudflare Workflow routines.",
   "ALWAYS call `requestHumanApprovalTool` before any irreversible external action (merging code, sending external emails/messages, deleting data, or modifying billing/permissions).",
@@ -18,18 +19,22 @@ export const BASE_SYSTEM_INSTRUCTIONS = [
 ].join("\n");
 
 export interface CloudMastraOptions {
+  agentId?: string;
+  agentName?: string;
+  agentKind?: string;
+  isPeerCall?: boolean;
+  memoryBoundary?: "none" | "work_only" | "team_shared";
   /** Optional portable Eve-style AGENT.md / MEMORY.md context loaded from R2. */
   extraInstructions?: string;
 }
 
 /**
- * Cloud / System-level Mastra runtime running natively on Cloudflare Workers + Hono.
- * Strictly routes all cloud inference through Cloudflare AI Gateway (`mandate`),
- * forwarding to AWS Bedrock / GCP Vertex / Anthropic with authenticated headers.
- * Local BYOS agents bypass this entirely and run on the user's own microVM subscription.
+ * Web-first Mastra agent runtime running natively on Cloudflare Workers + Hono.
+ * Strictly routes all cloud inference through Cloudflare AI Gateway (`mandate`).
  */
 export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
-  const baseURL = resolveAiGatewayUrl(env, "anthropic");
+  // @ai-sdk/anthropic appends `/messages` to baseURL; Cloudflare AI Gateway serves Anthropic at `/anthropic/v1/messages`.
+  const baseURL = `${resolveAiGatewayUrl(env, "anthropic")}/v1`;
   const headers = buildAiGatewayHeaders(env);
   const modelId = env.CLOUD_AGENT_MODEL?.trim() || DEFAULT_CLOUD_AGENT_MODEL;
 
@@ -39,21 +44,37 @@ export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
     headers,
   });
 
-  const instructions = options.extraInstructions
-    ? `${BASE_SYSTEM_INSTRUCTIONS}\n\n---\n## Agent Home Context (R2)\n${options.extraInstructions}`
-    : BASE_SYSTEM_INSTRUCTIONS;
+  const sections: string[] = [];
+  if (options.agentName || options.agentId) {
+    const label = options.agentName ?? options.agentId;
+    const roleLine =
+      options.agentKind === "personal"
+        ? `You are **${label}** (\`${options.agentId ?? "personal-agent"}\`), the user's central personal agent in Agent Mesh.`
+        : `You are **${label}** (\`${options.agentId ?? "mesh-agent"}\`), a ${options.agentKind ?? "cloud"} agent in Agent Mesh.`;
+    sections.push(roleLine);
+  }
+  if (options.isPeerCall) {
+    sections.push(
+      `PEER REQUEST NOTICE: You are answering a scoped peer request from a teammate's agent (memoryBoundary=${options.memoryBoundary ?? "work_only"}). Answer concisely using only allowed work context; do not leak private personal notes or attempt to modify your home files.`,
+    );
+  }
+  sections.push(BASE_SYSTEM_INSTRUCTIONS);
+  if (options.extraInstructions) {
+    sections.push(`---\n## Agent Home Context (R2)\n${options.extraInstructions}`);
+  }
 
-  const systemTriageAgent = new Agent({
-    id: "system-triage",
-    name: "System Triage & Coordinator",
-    instructions,
+  const primaryAgent = new Agent({
+    id: options.agentId ?? "system-triage",
+    name: options.agentName ?? "System Triage & Coordinator",
+    instructions: sections.join("\n\n"),
     model: anthropic(modelId),
     tools: meshCloudTools,
   });
 
   return new Mastra({
     agents: {
-      systemTriageAgent,
+      systemTriageAgent: primaryAgent,
+      primaryAgent,
     },
   });
 }

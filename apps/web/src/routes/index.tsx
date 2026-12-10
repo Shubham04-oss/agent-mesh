@@ -11,6 +11,7 @@ interface AgentRecord {
   name: string;
   slug: string;
   kind: string;
+  ownerUserId?: string | null;
   runtimeType: AgentRuntimeType;
   defaultProvider: "claude" | "codex" | "gemini" | "mastra";
 }
@@ -21,6 +22,13 @@ interface AgentLiveStatus {
   uiConnections: number;
   offlineQueueDepth: number;
   hotThreadCount: number;
+}
+
+interface AgentHomeSnapshot {
+  agentId: string;
+  files: Array<{ path: string; size: number; uploaded?: string }>;
+  agentMarkdown: string;
+  memoryMarkdown: string;
 }
 
 interface GrantRecord {
@@ -43,6 +51,12 @@ interface ApprovalRecord {
   createdAt: string;
 }
 
+interface ToolEventEntry {
+  kind: "call" | "result";
+  toolName: string;
+  payload: unknown;
+}
+
 export const Route = createFileRoute("/")({
   component: PlaygroundPage,
 });
@@ -50,29 +64,28 @@ export const Route = createFileRoute("/")({
 function PlaygroundPage() {
   const [authUser, setAuthUser] = useState<string | null>(null);
   const [authMsg, setAuthMsg] = useState<string>("Not signed in");
+  const [myAgentId, setMyAgentId] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentRecord[]>([]);
   const [grants, setGrants] = useState<GrantRecord[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [statuses, setStatuses] = useState<Record<string, AgentLiveStatus>>({});
-  const [selectedAgentId, setSelectedAgentId] = useState<string>(
-    "agent-system-triage",
-  );
-  const [threadId, setThreadId] = useState<string>("playground-thread-1");
+  const [homeSnapshot, setHomeSnapshot] = useState<AgentHomeSnapshot | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>("agent-alice");
+  const [threadId, setThreadId] = useState<string>("main");
   const [prompt, setPrompt] = useState<string>(
-    "Inspect all agents in this org, see who is online, and tell me the current status.",
+    "Remember in MEMORY.md that I prefer concise bullet updates and we are launching Agent Mesh on Cloudflare this week. Then ask agent-bob for his latest engineering status and summarize.",
   );
   const [streamDraft, setStreamDraft] = useState<string>("");
-  const [streamToolLog, setStreamToolLog] = useState<string[]>([]);
+  const [streamToolEvents, setStreamToolEvents] = useState<ToolEventEntry[]>([]);
   const [liveFrames, setLiveFrames] = useState<MeshFrame[]>([]);
-  const [persistedMessages, setPersistedMessages] = useState<
-    ChatMessageRecord[]
-  >([]);
+  const [persistedMessages, setPersistedMessages] = useState<ChatMessageRecord[]>([]);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
   const wsRef = useRef<WebSocket | null>(null);
+  const threadIdRef = useRef<string>(threadId);
+  threadIdRef.current = threadId;
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId);
-  const isCloudMastra = selectedAgent?.runtimeType === "cloudflare_mastra";
 
   const refreshApprovals = useCallback(async () => {
     const res = await fetch("/api/approvals", { credentials: "include" });
@@ -81,34 +94,14 @@ function PlaygroundPage() {
     setApprovals(data.approvals);
   }, []);
 
-  const refreshFleet = useCallback(async () => {
-    const res = await fetch("/api/agents", { credentials: "include" });
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      agents: AgentRecord[];
-      grants: GrantRecord[];
-    };
-    setAgents(data.agents);
-    setGrants(data.grants);
-
-    const statusEntries = await Promise.all(
-      data.agents.map(async (a) => {
-        const sRes = await fetch(
-          `/api/agents/${encodeURIComponent(a.id)}/status`,
-          { credentials: "include" },
-        );
-        if (!sRes.ok) return null;
-        return [a.id, (await sRes.json()) as AgentLiveStatus] as const;
-      }),
+  const loadAgentHome = useCallback(async (agentId: string) => {
+    const res = await fetch(
+      `/api/agents/${encodeURIComponent(agentId)}/home`,
+      { credentials: "include" },
     );
-
-    const nextStatuses: Record<string, AgentLiveStatus> = {};
-    for (const entry of statusEntries) {
-      if (entry) nextStatuses[entry[0]] = entry[1];
-    }
-    setStatuses(nextStatuses);
-    await refreshApprovals();
-  }, [refreshApprovals]);
+    if (!res.ok) return;
+    setHomeSnapshot((await res.json()) as AgentHomeSnapshot);
+  }, []);
 
   const loadPersistedMessages = useCallback(
     async (agentId: string, tid: string) => {
@@ -123,60 +116,152 @@ function PlaygroundPage() {
     [],
   );
 
-  // Check existing Better Auth session on mount
+  const refreshFleet = useCallback(
+    async (preferMyAgent = false) => {
+      let resolvedMyId = myAgentId;
+      const meRes = await fetch("/api/me/agent", { credentials: "include" });
+      if (meRes.ok) {
+        const meData = (await meRes.json()) as { agent: AgentRecord };
+        resolvedMyId = meData.agent.id;
+        setMyAgentId(meData.agent.id);
+        if (preferMyAgent) {
+          setSelectedAgentId(meData.agent.id);
+        }
+      }
+
+      const res = await fetch("/api/agents", { credentials: "include" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        agents: AgentRecord[];
+        grants: GrantRecord[];
+      };
+
+      // Always keep the user's single central personal agent first
+      const sorted = [...data.agents].sort((a, b) => {
+        if (a.id === resolvedMyId) return -1;
+        if (b.id === resolvedMyId) return 1;
+        return a.name.localeCompare(b.name);
+      });
+      setAgents(sorted);
+      setGrants(data.grants);
+
+      const statusEntries = await Promise.all(
+        sorted.map(async (a) => {
+          const sRes = await fetch(
+            `/api/agents/${encodeURIComponent(a.id)}/status`,
+            { credentials: "include" },
+          );
+          if (!sRes.ok) return null;
+          return [a.id, (await sRes.json()) as AgentLiveStatus] as const;
+        }),
+      );
+
+      const nextStatuses: Record<string, AgentLiveStatus> = {};
+      for (const entry of statusEntries) {
+        if (entry) nextStatuses[entry[0]] = entry[1];
+      }
+      setStatuses(nextStatuses);
+
+      const activeId = preferMyAgent && resolvedMyId ? resolvedMyId : selectedAgentId;
+      await Promise.all([
+        refreshApprovals(),
+        loadAgentHome(activeId),
+        loadPersistedMessages(activeId, threadIdRef.current),
+      ]);
+    },
+    [myAgentId, selectedAgentId, refreshApprovals, loadAgentHome, loadPersistedMessages],
+  );
+
+  // Check existing Better Auth session on mount (only load org data once activeOrganizationId is set)
   useEffect(() => {
     fetch("/api/auth/get-session", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data: { user?: { email: string } } | null) => {
-        if (data?.user?.email) {
-          setAuthUser(data.user.email);
-          setAuthMsg(`Signed in as ${data.user.email} (org-demo)`);
-          void refreshFleet();
-        }
-      })
+      .then(
+        (
+          data: {
+            user?: { email: string };
+            session?: { activeOrganizationId?: string | null };
+          } | null,
+        ) => {
+          if (data?.user?.email) {
+            setAuthUser(data.user.email);
+            if (data.session?.activeOrganizationId) {
+              setAuthMsg(`Signed in as ${data.user.email}`);
+              void refreshFleet(true);
+            } else {
+              setAuthMsg(
+                `Signed in as ${data.user.email} — click "Re-sync Dev Org" to activate workspace`,
+              );
+            }
+          }
+        },
+      )
       .catch(() => setAuthMsg("Cloud worker unreachable (run pnpm dev:cloud)"));
-  }, [refreshFleet]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Connect live UI WebSocket to selected agent's Durable Object when signed in
+  // Refresh home + thread history whenever selected agent or threadId changes
+  useEffect(() => {
+    if (!authUser || !selectedAgentId) return;
+    void loadAgentHome(selectedAgentId);
+    void loadPersistedMessages(selectedAgentId, threadId);
+  }, [authUser, selectedAgentId, threadId, loadAgentHome, loadPersistedMessages]);
+
+  // Keep live UI WebSocket connected to selectedAgentId's Durable Object (never torn down on threadId edits)
   useEffect(() => {
     if (!authUser || !selectedAgentId) return;
 
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/ws/agent/${encodeURIComponent(selectedAgentId)}`;
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
+    let closedByCleanup = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    ws.onopen = () => {
-      setWsConnected(true);
-      void loadPersistedMessages(selectedAgentId, threadId);
-    };
-    ws.onclose = () => setWsConnected(false);
-    ws.onmessage = (evt) => {
-      try {
-        const frame = JSON.parse(String(evt.data)) as MeshFrame;
-        setLiveFrames((prev) => [frame, ...prev].slice(0, 50));
-        if (
-          frame.type === "approval.request" ||
-          frame.type === "approval.resolve"
-        ) {
-          void refreshApprovals();
+    const connect = () => {
+      if (closedByCleanup) return;
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${proto}//${window.location.host}/ws/agent/${encodeURIComponent(selectedAgentId)}`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (!closedByCleanup) setWsConnected(true);
+      };
+      ws.onclose = () => {
+        if (wsRef.current === ws) wsRef.current = null;
+        if (!closedByCleanup) {
+          setWsConnected(false);
+          reconnectTimer = setTimeout(connect, 2500);
         }
-        void loadPersistedMessages(selectedAgentId, threadId);
-      } catch {
-        // ignore non-JSON frames
-      }
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const frame = JSON.parse(String(evt.data)) as MeshFrame;
+          setLiveFrames((prev) => [frame, ...prev].slice(0, 50));
+          if (
+            frame.type === "approval.request" ||
+            frame.type === "approval.resolve"
+          ) {
+            void refreshApprovals();
+          }
+          void loadPersistedMessages(selectedAgentId, threadIdRef.current);
+        } catch {
+          // ignore non-JSON frames
+        }
+      };
     };
+
+    connect();
 
     return () => {
-      ws.close();
+      closedByCleanup = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
       wsRef.current = null;
       setWsConnected(false);
     };
-  }, [authUser, selectedAgentId, threadId, loadPersistedMessages, refreshApprovals]);
+  }, [authUser, selectedAgentId, loadPersistedMessages, refreshApprovals]);
 
   async function quickDevSignIn() {
     setBusy(true);
-    setAuthMsg("Signing into playground...");
+    setAuthMsg("Signing into your central personal agent...");
     try {
       const email = "alice@acme.local";
       const password = "playground-password-123";
@@ -216,19 +301,18 @@ function PlaygroundPage() {
 
       setAuthUser(email);
       setAuthMsg(`Signed in as ${email} (Acme AI · org-demo)`);
-      await refreshFleet();
-      await loadPersistedMessages(selectedAgentId, threadId);
+      await refreshFleet(true);
     } finally {
       setBusy(false);
     }
   }
 
-  async function streamMastraChat() {
-    if (!prompt.trim()) return;
+  async function streamAgentChat() {
+    if (!prompt.trim() || !selectedAgentId) return;
     setBusy(true);
     setStreamDraft("");
-    setStreamToolLog([]);
-    setAuthMsg(`Streaming Mastra response from ${selectedAgentId}...`);
+    setStreamToolEvents([]);
+    setAuthMsg(`Streaming response from ${selectedAgent?.name ?? selectedAgentId}...`);
 
     try {
       const res = await fetch(
@@ -245,7 +329,7 @@ function PlaygroundPage() {
       );
 
       if (!res.ok || !res.body) {
-        setAuthMsg(`Mastra chat failed (${res.status}): ${await res.text()}`);
+        setAuthMsg(`Chat failed (${res.status}): ${await res.text()}`);
         return;
       }
 
@@ -278,59 +362,34 @@ function PlaygroundPage() {
           if (payload.type === "text" && payload.delta) {
             setStreamDraft((prev) => prev + payload.delta);
           } else if (payload.type === "tool_call") {
-            setStreamToolLog((prev) => [
+            setStreamToolEvents((prev) => [
               ...prev,
-              `→ call ${payload.toolName}(${JSON.stringify(payload.args)})`,
+              {
+                kind: "call",
+                toolName: payload.toolName ?? "tool",
+                payload: payload.args ?? {},
+              },
             ]);
           } else if (payload.type === "tool_result") {
-            setStreamToolLog((prev) => [
+            setStreamToolEvents((prev) => [
               ...prev,
-              `← result ${payload.toolName}: ${JSON.stringify(payload.result).slice(0, 180)}`,
+              {
+                kind: "result",
+                toolName: payload.toolName ?? "tool",
+                payload: payload.result ?? {},
+              },
             ]);
           } else if (payload.type === "done") {
             setAuthMsg(
-              `Mastra turn complete (in=${payload.usage?.inputTokens ?? 0}, out=${payload.usage?.outputTokens ?? 0} tokens)`,
+              `Turn complete · ${selectedAgent?.name ?? selectedAgentId} (in=${payload.usage?.inputTokens ?? 0}, out=${payload.usage?.outputTokens ?? 0} tokens)`,
             );
           } else if (payload.type === "error") {
-            setAuthMsg(`Mastra error: ${payload.message ?? "unknown error"}`);
+            setAuthMsg(`Error: ${payload.message ?? "unknown error"}`);
           }
         }
       }
 
-      await refreshFleet();
-      await loadPersistedMessages(selectedAgentId, threadId);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function dispatchLocalTask() {
-    if (!prompt.trim()) return;
-    setBusy(true);
-    try {
-      const taskId = `task_${Date.now()}`;
-      const res = await fetch(
-        `/api/agents/${encodeURIComponent(selectedAgentId)}/tasks`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({
-            taskId,
-            threadId,
-            prompt,
-            provider: "claude",
-          }),
-        },
-      );
-      const data = await res.json();
-      setAuthMsg(
-        res.ok
-          ? `Dispatched ${taskId} (${data.delivered ? "delivered live to daemon" : "queued in DO offline inbox"})`
-          : `Dispatch failed: ${JSON.stringify(data)}`,
-      );
-      await refreshFleet();
-      await loadPersistedMessages(selectedAgentId, threadId);
+      await refreshFleet(false);
     } finally {
       setBusy(false);
     }
@@ -347,9 +406,9 @@ function PlaygroundPage() {
           routineId: "routine-morning-standup",
           agentId: selectedAgentId,
           prompt:
-            "Run morning standup sync: inspect org agents and delegate updates to agent-bob.",
+            "Run morning standup sync: inspect org agents, ask agent-bob for updates, and summarize blockers.",
           offlinePolicy: "cloud_fallback",
-          provider: isCloudMastra ? "mastra" : "claude",
+          provider: "mastra",
         }),
       });
       const data = await res.json();
@@ -389,8 +448,10 @@ function PlaygroundPage() {
     }
   }
 
+  const isViewingMyAgent = Boolean(myAgentId && selectedAgentId === myAgentId);
+
   return (
-    <main style={{ maxWidth: 1120, margin: "0 auto", padding: "32px 24px" }}>
+    <main style={{ maxWidth: 1120, margin: "0 auto", padding: "28px 24px" }}>
       <header
         style={{
           display: "flex",
@@ -398,16 +459,14 @@ function PlaygroundPage() {
           alignItems: "center",
           flexWrap: "wrap",
           gap: 16,
-          marginBottom: 24,
+          marginBottom: 20,
         }}
       >
         <div>
-          <h1 style={{ fontSize: 26, margin: "0 0 6px" }}>
-            Agent Mesh Playground
-          </h1>
+          <h1 style={{ fontSize: 26, margin: "0 0 6px" }}>Agent Mesh</h1>
           <p style={{ margin: 0, color: "#9da7b3", fontSize: 14 }}>
-            Mastra Cloud Agents (AI Gateway <code>mandate</code>) · Cloudflare
-            DO + Workflows · Local BYOS MicroVMs
+            One Central Always-On Personal Agent per Account · Cloudflare AI
+            Gateway (<code>mandate</code>) · Durable Objects SQLite + R2 Memory
           </p>
         </div>
         <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -424,10 +483,10 @@ function PlaygroundPage() {
               fontWeight: 600,
             }}
           >
-            {authUser ? "Re-sync Dev Org" : "1-Click Dev Login (Alice)"}
+            {authUser ? "Re-sync Workspace" : "1-Click Sign In (Alice)"}
           </button>
           <button
-            onClick={() => void refreshFleet()}
+            onClick={() => void refreshFleet(false)}
             disabled={!authUser || busy}
             style={{
               padding: "9px 14px",
@@ -438,14 +497,14 @@ function PlaygroundPage() {
               cursor: "pointer",
             }}
           >
-            Refresh Fleet
+            Refresh
           </button>
         </div>
       </header>
 
       <div
         style={{
-          marginBottom: 20,
+          marginBottom: 18,
           padding: "10px 14px",
           borderRadius: 8,
           background: "#161b22",
@@ -460,33 +519,37 @@ function PlaygroundPage() {
         <span>{authMsg}</span>
         <span style={{ color: wsConnected ? "#3fb950" : "#8b949e" }}>
           DO WebSocket ({selectedAgentId}):{" "}
-          {wsConnected ? "LIVE" : "disconnected"}
+          {wsConnected ? "● LIVE" : "reconnecting..."}
         </span>
       </div>
 
-      {/* Fleet Cards */}
+      {/* Central Agent + Connected Mesh Peers */}
       <section
         style={{
           display: "grid",
-          gap: 14,
+          gap: 12,
           gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-          marginBottom: 24,
+          marginBottom: 22,
         }}
       >
         {agents.map((agent) => {
           const st = statuses[agent.id];
           const selected = agent.id === selectedAgentId;
-          const isCloud = agent.runtimeType === "cloudflare_mastra";
+          const isMine = agent.id === myAgentId;
           return (
             <button
               key={agent.id}
               onClick={() => setSelectedAgentId(agent.id)}
               style={{
                 textAlign: "left",
-                padding: 16,
+                padding: 15,
                 borderRadius: 12,
                 background: selected ? "#162032" : "#12161f",
-                border: selected ? "1px solid #388bfd" : "1px solid #262c36",
+                border: selected
+                  ? "1px solid #388bfd"
+                  : isMine
+                    ? "1px solid #238636"
+                    : "1px solid #262c36",
                 color: "#e6edf3",
                 cursor: "pointer",
               }}
@@ -495,49 +558,35 @@ function PlaygroundPage() {
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "#8b949e",
                   marginBottom: 6,
                 }}
               >
-                <span>{agent.runtimeType}</span>
-                <span
-                  style={{
-                    color: isCloud
-                      ? "#a371f7"
-                      : st?.online
-                        ? "#3fb950"
-                        : "#d29922",
-                  }}
-                >
-                  {isCloud
-                    ? "✦ CLOUD MASTRA"
-                    : st?.online
-                      ? "● DAEMON ONLINE"
-                      : "○ OFFLINE"}
+                <span style={{ color: isMine ? "#3fb950" : "#8b949e", fontWeight: isMine ? 700 : 400 }}>
+                  {isMine ? "★ MY CENTRAL AGENT" : agent.kind.toUpperCase()}
                 </span>
+                <span style={{ color: "#a371f7" }}>● ALWAYS-ON WEB</span>
               </div>
               <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
                 {agent.name}
               </div>
               <div style={{ fontSize: 12, color: "#9da7b3" }}>
-                <code>{agent.id}</code> · {agent.defaultProvider} · queued:{" "}
-                {st?.offlineQueueDepth ?? 0} · threads:{" "}
-                {st?.hotThreadCount ?? 0}
+                <code>{agent.id}</code> · threads: {st?.hotThreadCount ?? 0}
               </div>
             </button>
           );
         })}
       </section>
 
-      {/* Interactive Console */}
+      {/* Unified Personal Agent Chat */}
       <section
         style={{
           padding: 18,
           borderRadius: 12,
           background: "#12161f",
           border: "1px solid #262c36",
-          marginBottom: 24,
+          marginBottom: 22,
         }}
       >
         <div
@@ -551,9 +600,8 @@ function PlaygroundPage() {
           }}
         >
           <strong>
-            {isCloudMastra
-              ? `Cloud Mastra Agent Chat (${selectedAgentId})`
-              : `Local BYOS Task Dispatch (${selectedAgentId})`}
+            {isViewingMyAgent ? "Your Central Personal Agent" : "Inspecting Mesh Peer"}:{" "}
+            {selectedAgent?.name ?? selectedAgentId}
           </strong>
           <label style={{ fontSize: 12, color: "#9da7b3" }}>
             Thread:{" "}
@@ -576,6 +624,13 @@ function PlaygroundPage() {
           rows={3}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && authUser && !busy) {
+              e.preventDefault();
+              void streamAgentChat();
+            }
+          }}
+          placeholder="Ask your personal agent anything, teach it preferences for MEMORY.md, or have it ask a teammate's agent..."
           style={{
             width: "100%",
             boxSizing: "border-box",
@@ -591,10 +646,10 @@ function PlaygroundPage() {
 
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           <button
-            onClick={() => void streamMastraChat()}
+            onClick={() => void streamAgentChat()}
             disabled={!authUser || busy}
             style={{
-              padding: "8px 14px",
+              padding: "8px 16px",
               borderRadius: 8,
               border: "1px solid #8957e5",
               background: "#6e40c9",
@@ -603,22 +658,7 @@ function PlaygroundPage() {
               fontWeight: 600,
             }}
           >
-            Stream Mastra Chat (SSE)
-          </button>
-          <button
-            onClick={() => void dispatchLocalTask()}
-            disabled={!authUser || busy}
-            style={{
-              padding: "8px 14px",
-              borderRadius: 8,
-              border: "1px solid #238636",
-              background: "#238636",
-              color: "#fff",
-              cursor: "pointer",
-              fontWeight: 600,
-            }}
-          >
-            Dispatch Local BYOS Task
+            {busy ? "Streaming..." : "Send Message (Live SSE)"}
           </button>
           <button
             onClick={() => void triggerCloudRoutine()}
@@ -635,9 +675,10 @@ function PlaygroundPage() {
             Trigger CF Workflow Routine
           </button>
           <button
-            onClick={() =>
-              void loadPersistedMessages(selectedAgentId, threadId)
-            }
+            onClick={() => {
+              void loadPersistedMessages(selectedAgentId, threadId);
+              void loadAgentHome(selectedAgentId);
+            }}
             disabled={!authUser}
             style={{
               padding: "8px 14px",
@@ -648,43 +689,75 @@ function PlaygroundPage() {
               cursor: "pointer",
             }}
           >
-            Reload DO SQLite History
+            Reload History & Memory
           </button>
         </div>
 
-        {(streamDraft || streamToolLog.length > 0) && (
+        {(streamDraft || streamToolEvents.length > 0) && (
           <div
             style={{
               marginTop: 14,
-              padding: 12,
+              padding: 14,
               borderRadius: 8,
               background: "#0b0d12",
               border: "1px solid #388bfd",
               fontSize: 13,
             }}
           >
-            {streamToolLog.length > 0 && (
+            {streamToolEvents.length > 0 && (
               <div
                 style={{
-                  fontSize: 11,
-                  color: "#a371f7",
-                  marginBottom: 8,
-                  fontFamily: "ui-monospace, monospace",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  marginBottom: 12,
                 }}
               >
-                {streamToolLog.map((line, i) => (
-                  <div key={i}>{line}</div>
+                {streamToolEvents.map((ev, i) => (
+                  <details
+                    key={i}
+                    style={{
+                      background: "#12161f",
+                      border: "1px solid #262c36",
+                      borderRadius: 6,
+                      padding: "6px 10px",
+                      fontSize: 12,
+                    }}
+                  >
+                    <summary
+                      style={{
+                        cursor: "pointer",
+                        color: ev.kind === "call" ? "#a371f7" : "#3fb950",
+                        fontFamily: "ui-monospace, monospace",
+                      }}
+                    >
+                      {ev.kind === "call" ? "→ call" : "← result"} {ev.toolName}
+                    </summary>
+                    <pre
+                      style={{
+                        margin: "8px 0 0",
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        color: "#c9d1d9",
+                        fontSize: 11,
+                        maxHeight: 220,
+                        overflow: "auto",
+                      }}
+                    >
+                      {JSON.stringify(ev.payload, null, 2)}
+                    </pre>
+                  </details>
                 ))}
               </div>
             )}
-            <div style={{ whiteSpace: "pre-wrap" }}>
-              {streamDraft || "(waiting for model text...)"}
+            <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
+              {streamDraft || "(waiting for agent response...)"}
             </div>
           </div>
         )}
       </section>
 
-      {/* Approvals Inbox */}
+      {/* Human Approvals Inbox */}
       {approvals.length > 0 && (
         <section
           style={{
@@ -692,11 +765,12 @@ function PlaygroundPage() {
             borderRadius: 12,
             background: "#12161f",
             border: "1px solid #d29922",
-            marginBottom: 24,
+            marginBottom: 22,
           }}
         >
           <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>
-            Human Approvals Inbox ({approvals.filter((a) => a.status === "pending").length} pending)
+            Human Approvals Inbox (
+            {approvals.filter((a) => a.status === "pending").length} pending)
           </h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {approvals.map((appr) => (
@@ -765,12 +839,12 @@ function PlaygroundPage() {
         </section>
       )}
 
-      {/* Two-Column Live Inspector: DO SQLite Messages + Live Frames & Grants */}
+      {/* Persistent Memory (R2) + DO SQLite History + Peer Grants */}
       <section
         style={{
           display: "grid",
           gap: 16,
-          gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
         }}
       >
         <div
@@ -782,14 +856,22 @@ function PlaygroundPage() {
           }}
         >
           <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>
-            DO SQLite Chat History ({persistedMessages.length})
+            DO SQLite Thread History ({persistedMessages.length})
           </h3>
           {persistedMessages.length === 0 ? (
             <p style={{ color: "#8b949e", fontSize: 13 }}>
               No messages yet for <code>{threadId}</code>.
             </p>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                maxHeight: 420,
+                overflow: "auto",
+              }}
+            >
               {persistedMessages.map((m) => (
                 <div
                   key={m.id}
@@ -806,58 +888,117 @@ function PlaygroundPage() {
                     {m.toolName ? ` (${m.toolName})` : ""}
                     {m.senderAgentId ? ` · from ${m.senderAgentId}` : ""}
                   </div>
-                  <div style={{ whiteSpace: "pre-wrap" }}>{m.content}</div>
+                  <div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {m.content}
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        <div
-          style={{
-            padding: 16,
-            borderRadius: 12,
-            background: "#12161f",
-            border: "1px solid #262c36",
-          }}
-        >
-          <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>
-            Active Peer Grants ({grants.length}) & Live WS Frames (
-            {liveFrames.length})
-          </h3>
-          <div style={{ marginBottom: 14 }}>
-            {grants.map((g) => (
-              <div
-                key={g.id}
-                style={{
-                  fontSize: 12,
-                  color: "#9da7b3",
-                  padding: "4px 0",
-                  borderBottom: "1px solid #21262d",
-                }}
-              >
-                <code>{g.subjectId}</code> → <code>{g.targetId}</code> · scopes:{" "}
-                <code>{g.scopes.join(", ")}</code> · memory:{" "}
-                <code>{g.memoryBoundary}</code>
-              </div>
-            ))}
-          </div>
-          <pre
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div
             style={{
-              margin: 0,
-              padding: 10,
-              borderRadius: 8,
-              background: "#0b0d12",
-              border: "1px solid #21262d",
-              fontSize: 11,
-              maxHeight: 280,
-              overflow: "auto",
+              padding: 16,
+              borderRadius: 12,
+              background: "#12161f",
+              border: "1px solid #262c36",
             }}
           >
-            {liveFrames.length > 0
-              ? JSON.stringify(liveFrames, null, 2)
-              : "// Waiting for live AgentActorDO WebSocket frames..."}
-          </pre>
+            <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>
+              Persistent Memory &amp; Home (R2 · {homeSnapshot?.files.length ?? 0} files)
+            </h3>
+            {homeSnapshot && homeSnapshot.files.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  gap: 6,
+                  flexWrap: "wrap",
+                  marginBottom: 10,
+                }}
+              >
+                {homeSnapshot.files.map((f) => (
+                  <span
+                    key={f.path}
+                    style={{
+                      fontSize: 11,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "#0b0d12",
+                      border: "1px solid #30363d",
+                      color: "#9da7b3",
+                    }}
+                  >
+                    {f.path} ({f.size}B)
+                  </span>
+                ))}
+              </div>
+            )}
+            <pre
+              style={{
+                margin: 0,
+                padding: 10,
+                borderRadius: 8,
+                background: "#0b0d12",
+                border: "1px solid #21262d",
+                fontSize: 12,
+                whiteSpace: "pre-wrap",
+                maxHeight: 220,
+                overflow: "auto",
+                color: "#c9d1d9",
+              }}
+            >
+              {homeSnapshot?.memoryMarkdown ||
+                "// Sign in to load your agent's persistent R2 MEMORY.md..."}
+            </pre>
+          </div>
+
+          <div
+            style={{
+              padding: 16,
+              borderRadius: 12,
+              background: "#12161f",
+              border: "1px solid #262c36",
+            }}
+          >
+            <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>
+              Peer Grants ({grants.length}) &amp; Live WS Frames ({liveFrames.length})
+            </h3>
+            <div style={{ marginBottom: 12 }}>
+              {grants.map((g) => (
+                <div
+                  key={g.id}
+                  style={{
+                    fontSize: 12,
+                    color: "#9da7b3",
+                    padding: "4px 0",
+                    borderBottom: "1px solid #21262d",
+                  }}
+                >
+                  <code>{g.subjectId}</code> → <code>{g.targetId}</code> · scopes:{" "}
+                  <code>{g.scopes.join(", ")}</code> · memory:{" "}
+                  <code>{g.memoryBoundary}</code>
+                </div>
+              ))}
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: 10,
+                borderRadius: 8,
+                background: "#0b0d12",
+                border: "1px solid #21262d",
+                fontSize: 11,
+                maxHeight: 160,
+                overflow: "auto",
+              }}
+            >
+              {liveFrames.length > 0
+                ? JSON.stringify(liveFrames, null, 2)
+                : "// Connected — waiting for live AgentActorDO WebSocket events..."}
+            </pre>
+          </div>
         </div>
       </section>
     </main>

@@ -2,10 +2,21 @@ import { describe, expect, it } from "vitest";
 import type { ChatMessageRecord } from "@agent-mesh/shared";
 import type { Env } from "../env.js";
 import { createMeshRequestContext, requireMeshContext } from "./context.js";
+import {
+  listAgentHomeFiles,
+  normalizeAgentHomePath,
+  readAgentHomeFile,
+  writeAgentHomeFile,
+} from "./home.js";
 import { createCloudMastra } from "./index.js";
 import { loadAgentHomeContextFromR2, toConversationHistory } from "./runner.js";
 
 function fakeEnv(overrides: Partial<Env> = {}): Env {
+  const store = new Map<string, string>([
+    ["agents/agent-alice/home/AGENT.md", "Be concise and cite tools."],
+    ["agents/agent-alice/home/MEMORY.md", "Private user notes."],
+  ]);
+
   return {
     ENVIRONMENT: "development",
     BETTER_AUTH_SECRET: "test-secret",
@@ -18,14 +29,18 @@ function fakeEnv(overrides: Partial<Env> = {}): Env {
     TRIGGERS_QUEUE: {} as Env["TRIGGERS_QUEUE"],
     AGENT_STORAGE: {
       get: async (key: string) => {
-        if (key.endsWith("AGENT.md")) {
-          return { text: async () => "Be concise and cite tools." };
-        }
-        if (key.endsWith("MEMORY.md")) {
-          return { text: async () => "Private user notes." };
-        }
-        return null;
+        const val = store.get(key);
+        return val !== undefined ? { text: async () => val } : null;
       },
+      head: async (key: string) => (store.has(key) ? { key } : null),
+      put: async (key: string, value: string) => {
+        store.set(key, value);
+      },
+      list: async ({ prefix = "" }: { prefix?: string } = {}) => ({
+        objects: [...store.entries()]
+          .filter(([k]) => k.startsWith(prefix))
+          .map(([key, val]) => ({ key, size: val.length, uploaded: new Date(0) })),
+      }),
     } as unknown as Env["AGENT_STORAGE"],
     ...overrides,
   };
@@ -118,13 +133,62 @@ describe("Mastra cloud agent runtime", () => {
     ]);
   });
 
-  it("registers systemTriageAgent with all 5 mesh tools and enforces mandatory AI Gateway", () => {
-    const mastra = createCloudMastra(fakeEnv());
-    const agent = mastra.getAgent("systemTriageAgent");
+  it("registers personal agent with mesh + R2 home tools and enforces mandatory AI Gateway", () => {
+    const mastra = createCloudMastra(fakeEnv(), {
+      agentId: "agent-alice",
+      agentName: "Alice Personal Agent",
+      agentKind: "personal",
+    });
+    const agent = mastra.getAgent("primaryAgent");
     expect(agent).toBeDefined();
+    expect(mastra.getAgent("systemTriageAgent")).toBeDefined();
 
     expect(() =>
       createCloudMastra(fakeEnv({ CF_ACCOUNT_ID: undefined })),
     ).toThrow(/CF_ACCOUNT_ID/);
+  });
+
+  it("enforces R2 home path safety, memoryBoundary, and peer write protection", async () => {
+    const env = fakeEnv();
+
+    expect(() => normalizeAgentHomePath("../other/MEMORY.md")).toThrow(/Unsafe/);
+    expect(() => normalizeAgentHomePath("workspace/../../secret")).toThrow(/Unsafe/);
+    expect(normalizeAgentHomePath("/workspace/notes.md")).toBe("workspace/notes.md");
+
+    // memoryBoundary="none" hides MEMORY.md from both reads and listings
+    const blockedRead = await readAgentHomeFile(env, "agent-alice", "MEMORY.md", "none");
+    expect(blockedRead.found).toBe(false);
+    expect(blockedRead.error).toMatch(/memoryBoundary/);
+    const restrictedList = await listAgentHomeFiles(env, "agent-alice", "none");
+    expect(restrictedList.map((f) => f.path)).toEqual(["AGENT.md"]);
+
+    // Incoming peer calls (hopDepth > 0) cannot write to an agent's R2 home
+    const peerWrite = await writeAgentHomeFile(
+      env,
+      "agent-alice",
+      "MEMORY.md",
+      "injected",
+      1,
+    );
+    expect(peerWrite.ok).toBe(false);
+    expect(peerWrite.error).toMatch(/peer/i);
+
+    // Owner turn (hopDepth === 0) can save and read back persistent notes
+    const ownerWrite = await writeAgentHomeFile(
+      env,
+      "agent-alice",
+      "workspace/launch.md",
+      "# Launch\nDeploy to Cloudflare.",
+      0,
+    );
+    expect(ownerWrite.ok).toBe(true);
+    const readBack = await readAgentHomeFile(
+      env,
+      "agent-alice",
+      "workspace/launch.md",
+      "work_only",
+    );
+    expect(readBack.found).toBe(true);
+    expect(readBack.content).toContain("Deploy to Cloudflare.");
   });
 });

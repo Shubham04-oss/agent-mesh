@@ -53,8 +53,8 @@ async function seed() {
           name: "Alice Personal Agent",
           slug: "alice-personal",
           kind: "personal",
-          runtimeType: "local_byos_vm",
-          defaultProvider: "claude",
+          runtimeType: "cloudflare_mastra",
+          defaultProvider: "mastra",
           r2HomePrefix: "agents/agent-alice/home/",
         },
         {
@@ -64,8 +64,8 @@ async function seed() {
           name: "Bob Personal Agent",
           slug: "bob-personal",
           kind: "personal",
-          runtimeType: "local_byos_vm",
-          defaultProvider: "claude",
+          runtimeType: "cloudflare_mastra",
+          defaultProvider: "mastra",
           r2HomePrefix: "agents/agent-bob/home/",
         },
         {
