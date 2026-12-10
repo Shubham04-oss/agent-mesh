@@ -8,6 +8,7 @@ import { authClient, describeAuthError } from "../../../lib/auth-client";
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../../lib/warp";
+import { needsOnboarding } from "../../../lib/my-agent";
 import { handOffEmail } from "../../../lib/email-handoff";
 
 export const Route = createFileRoute("/_auth/sign-in/")({
@@ -51,7 +52,9 @@ function SignInPage() {
       return;
     }
     rememberSignInMethod("email");
-    // The button stays busy through the warp; the workspace arrives out of it.
+    // An agent not yet set up goes to onboarding (a scene change); everyone
+    // else keeps the button busy through the warp into the workspace.
+    if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
     await launchWarp(() => navigate({ to: "/", replace: true }));
   }
 

@@ -6,7 +6,8 @@ import { lastSignInMethod, rememberSignInMethod } from "../../lib/last-sign-in";
 
 /**
  * Starts Google sign-in. Better Auth answers with Google's URL and the client
- * redirects; Google returns to the cloud worker, which lands back on `/`.
+ * redirects; Google returns to the cloud worker, which lands back on `/`
+ * (or `/welcome` for a new account).
  * When Google isn't configured on the server, a toast says so and stays
  * until dismissed. Shows "Last used" when Google was this browser's last way in.
  */
@@ -21,6 +22,8 @@ export function GoogleButton({ label, style, className }: { label: string; style
     const { error } = await authClient.signIn.social({
       provider: "google",
       callbackURL: `${origin}/`,
+      // A first Google sign-in creates the account: set up the agent first.
+      newUserCallbackURL: `${origin}/welcome`,
       errorCallbackURL: `${origin}/sign-in`,
     });
     if (error) {

@@ -297,6 +297,15 @@
 [data-from="in"] { --t1: #ffe9c7; --t2: #b7a3d6cc; --r0: 20px; --sw: 30deg; --wm: 1; --lm: 1; }
 [data-from="up"] { --t1: #f6c08a; --t2: #a99be8cc; --r0: 130px; --sw: 0deg; --wm: 1.3; --lm: 0.8; }
 [data-from="code"] { --t1: #ffffff; --t2: #f4eef0aa; --r0: 95px; --sw: 0deg; --wm: 0.6; --lm: 1.7; }
+/* Onboarding: the warp leaves from the moon, which the camera holds at stage
+   point (540, 430): 50px right of and 20px above the panel centre. Its
+   tints come inline from the chosen avatar. */
+[data-from="welcome"] { --r0: 14px; --sw: 0deg; --wm: 1; --lm: 1; }
+.warp-origin[data-from="welcome"],
+.warp-origin[data-from="welcome"] .streaks {
+  --cx: calc(var(--scene-left, 0px) + (100% - var(--scene-left, 0px)) / 2 + 50px);
+  --cy: calc(50% - 20px);
+}
 /* Under 860px there is no scene panel: the warp starts at the screen centre. */
 @media (max-width: 860px) {
   .warp-origin, .warp-origin .streaks { --cx: 50%; --cy: 50%; }
@@ -347,6 +356,9 @@
 .scene-layer[data-phase="enter"][data-from="in"] { animation-name: scene-in-in; }
 .scene-layer[data-phase="enter"][data-from="up"] { animation-name: scene-in-up; }
 .scene-layer[data-phase="enter"][data-from="code"] { animation-name: scene-in-code; }
+/* The onboarding sky fades in under the burst (+0.45s, over 0.9s). */
+.scene-layer[data-phase="enter"][data-from="welcome"] { animation: enter-fade 900ms var(--ease-out) 450ms both; }
+.scene-layer[data-phase="leave"][data-from="welcome"] { animation: enter-fade 700ms var(--ease-out) reverse both; }
 .scene-layer[data-phase="enter"] .scene-copy {
   animation: enter-fade 500ms var(--ease-out) 950ms both;
 }

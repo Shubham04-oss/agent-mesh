@@ -8,7 +8,6 @@ import { Button, Divider, Field, Input, PasswordInput } from "../../components/u
 import { authClient, describeAuthError } from "../../lib/auth-client";
 import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
-import { launchWarp } from "../../lib/warp";
 import { takeHandedOffEmail } from "../../lib/email-handoff";
 
 export const Route = createFileRoute("/_auth/sign-up")({
@@ -72,7 +71,9 @@ function SignUpPage() {
       return;
     }
     rememberSignInMethod("email");
-    await launchWarp(() => navigate({ to: "/", replace: true }));
+    // A new account sets up its agent first: the scene changes to /welcome;
+    // the light-speed jump comes at the end of onboarding.
+    await navigate({ to: "/welcome", replace: true });
   }
 
   return (

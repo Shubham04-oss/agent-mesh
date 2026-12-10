@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as AuthSignUpRouteImport } from './routes/_auth/sign-up'
+import { Route as AuthWelcomeRouteImport } from './routes/_auth/welcome'
 import { Route as DevUiRouteImport } from './routes/dev.ui'
 import { Route as AuthSignInIndexRouteImport } from './routes/_auth/sign-in/index'
 import { Route as AuthSignInCodeRouteImport } from './routes/_auth/sign-in/code'
@@ -28,6 +29,11 @@ const AuthRoute = AuthRouteImport.update({
 const AuthSignUpRoute = AuthSignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthWelcomeRoute = AuthWelcomeRouteImport.update({
+  id: '/welcome',
+  path: '/welcome',
   getParentRoute: () => AuthRoute,
 } as any)
 const DevUiRoute = DevUiRouteImport.update({
@@ -49,6 +55,7 @@ const AuthSignInCodeRoute = AuthSignInCodeRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/sign-up': typeof AuthSignUpRoute
+  '/welcome': typeof AuthWelcomeRoute
   '/dev/ui': typeof DevUiRoute
   '/sign-in/code': typeof AuthSignInCodeRoute
   '/sign-in/': typeof AuthSignInIndexRoute
@@ -56,6 +63,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/sign-up': typeof AuthSignUpRoute
+  '/welcome': typeof AuthWelcomeRoute
   '/dev/ui': typeof DevUiRoute
   '/sign-in/code': typeof AuthSignInCodeRoute
   '/sign-in': typeof AuthSignInIndexRoute
@@ -65,20 +73,23 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_auth': typeof AuthRouteWithChildren
   '/_auth/sign-up': typeof AuthSignUpRoute
+  '/_auth/welcome': typeof AuthWelcomeRoute
   '/dev/ui': typeof DevUiRoute
   '/_auth/sign-in/code': typeof AuthSignInCodeRoute
   '/_auth/sign-in/': typeof AuthSignInIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/sign-up' | '/dev/ui' | '/sign-in/code' | '/sign-in/'
+  fullPaths:
+    '/' | '/sign-up' | '/welcome' | '/dev/ui' | '/sign-in/code' | '/sign-in/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/sign-up' | '/dev/ui' | '/sign-in/code' | '/sign-in'
+  to: '/' | '/sign-up' | '/welcome' | '/dev/ui' | '/sign-in/code' | '/sign-in'
   id:
     | '__root__'
     | '/'
     | '/_auth'
     | '/_auth/sign-up'
+    | '/_auth/welcome'
     | '/dev/ui'
     | '/_auth/sign-in/code'
     | '/_auth/sign-in/'
@@ -113,6 +124,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthSignUpRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/_auth/welcome': {
+      id: '/_auth/welcome'
+      path: '/welcome'
+      fullPath: '/welcome'
+      preLoaderRoute: typeof AuthWelcomeRouteImport
+      parentRoute: typeof AuthRoute
+    }
     '/dev/ui': {
       id: '/dev/ui'
       path: '/dev/ui'
@@ -139,12 +157,14 @@ declare module '@tanstack/react-router' {
 
 interface AuthRouteChildren {
   AuthSignUpRoute: typeof AuthSignUpRoute
+  AuthWelcomeRoute: typeof AuthWelcomeRoute
   AuthSignInCodeRoute: typeof AuthSignInCodeRoute
   AuthSignInIndexRoute: typeof AuthSignInIndexRoute
 }
 
 const AuthRouteChildren: AuthRouteChildren = {
   AuthSignUpRoute: AuthSignUpRoute,
+  AuthWelcomeRoute: AuthWelcomeRoute,
   AuthSignInCodeRoute: AuthSignInCodeRoute,
   AuthSignInIndexRoute: AuthSignInIndexRoute,
 }

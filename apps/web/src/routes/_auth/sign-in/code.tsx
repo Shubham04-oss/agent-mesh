@@ -21,6 +21,7 @@ import {
   useRedirectIfSignedIn,
 } from "../../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../../lib/warp";
+import { needsOnboarding } from "../../../lib/my-agent";
 
 export const Route = createFileRoute("/_auth/sign-in/code")({
   validateSearch: (search: Record<string, unknown>): { email?: string } =>
@@ -76,9 +77,11 @@ function SignInCodePage() {
             busy={busy}
             setBusy={setBusy}
             onBack={() => setStep("email")}
-            onVerified={() =>
-              launchWarp(() => navigate({ to: "/", replace: true }))
-            }
+            // A code can create the account: a new agent goes to onboarding.
+            onVerified={async () => {
+              if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
+              await launchWarp(() => navigate({ to: "/", replace: true }));
+            }}
           />
         )
       }

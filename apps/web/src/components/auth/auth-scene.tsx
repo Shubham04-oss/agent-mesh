@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { cn } from "../../lib/cn";
 import { pickScene, sceneCopy, sceneFocus, type PickedScene, type SceneSet } from "../../lib/scenes";
 import { Streaks } from "../streaks";
+import { OrbitScene } from "../onboarding/orbit-scene";
 
 export interface SceneLayerState {
   id: number;
@@ -34,13 +35,24 @@ export function SceneStage({ layers, accelerate }: { layers: SceneLayerState[]; 
 }
 
 function SceneLayer({ layer }: { layer: SceneLayerState }) {
+  if (layer.set === "welcome") {
+    return (
+      <div className="scene-layer" data-phase={layer.phase} data-from="welcome" aria-hidden={layer.phase === "leave" || undefined}>
+        <OrbitScene />
+      </div>
+    );
+  }
+  return <PictureLayer layer={layer} set={layer.set} />;
+}
+
+function PictureLayer({ layer, set }: { layer: SceneLayerState; set: Exclude<SceneSet, "welcome"> }) {
   // Picked after mount so server and client agree on the first render (the
   // starfield). The pick is remembered per visit, so a picture preloaded on
   // hover is the one that shows.
   const [picture, setPicture] = useState<PickedScene | null>(null);
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => setPicture(pickScene(layer.set)), [layer.set]);
-  const copy = sceneCopy[layer.set];
+  useEffect(() => setPicture(pickScene(set)), [set]);
+  const copy = sceneCopy[set];
   const leaving = layer.phase === "leave";
   const focus = sceneFocus[layer.set];
   // Each scene turns, grows and shrinks about its own subject.

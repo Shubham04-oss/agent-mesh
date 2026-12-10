@@ -55,6 +55,15 @@ export const approvalPolicyEnum = pgEnum("approval_policy", [
   "always",
 ]);
 
+/** The moon colour a personal agent wears (chosen in onboarding). */
+export const agentAvatarEnum = pgEnum("agent_avatar", [
+  "silver",
+  "ember",
+  "violet",
+  "ice",
+  "rose",
+]);
+
 export const offlinePolicyEnum = pgEnum("offline_policy", [
   "queue_for_local",
   "cloud_fallback",

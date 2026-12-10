@@ -208,6 +208,12 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
   - **1350ms + 800ms:** the workspace arrives out of the black, from scale 1.04 and a 10px blur.
 
   The overlay lives at the root, so the route change can't cut it off.
+- **Onboarding (`/welcome`)** is a scene of the same auth frame (`routes/_auth/welcome.tsx`, `components/onboarding/orbit-scene.tsx`, `styles/onboarding.css`, classes prefixed `ob-`). A new account gets there by a normal scene change from sign-up (or a first Google sign-in); the light-speed jump moves to the end of onboarding. A signed-in agent with no `onboardedAt` is sent here from sign-in, the code flow and `/`; an onboarded one skips it.
+  - The scene draws itself (no picture). It fades in under the burst at +0.45s over 0.9s.
+  - The camera is a 980×900 stage. `@property` `--tx`/`--ty`/`--s` move over 1.6s `cubic-bezier(.65,0,.25,1)`: step 1 scale 7.5 on the moon, step 2 scale 3.4, step 3 scale 0.8 on the whole system.
+  - The moon's orbit is the autonomy choice: ask first 315, big things 245, own 185. It moves over 0.9s `cubic-bezier(.34,1.25,.64,1)`. Connected apps pop in as small moons on a ring around it.
+  - Launch saves, then jumps from the moon: scale 9 over 1.3s `cubic-bezier(.7,0,.84,0)` with a 6px blur. Streaks start at the moon, in the avatar's tints; the cut to black and the hand-off keep the warp timings above.
+  - Both choices are radiogroups with roving tabindex: arrows, Home and End move the selection and focus follows. Progress is announced by an sr-only "Step N of 3" line.
 - **Performance:** the transitions and the warp are CSS keyframes on transform, opacity and filter only. Streaks are pre-rendered once from a seeded layout, there is no per-frame JS or React state, and blur stays at 10px or less.
 - **Reduced motion:** no zoom, burst or streaks. Scenes cross-fade over 300ms; the jump cuts straight to black (it isn't motion) and the workspace fades in over 300ms.
 - **Accepted trade-offs**, flagged by review-animations and kept because the owner picked these recipes:

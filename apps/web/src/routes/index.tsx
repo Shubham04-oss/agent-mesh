@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { avatarOf, type AvatarId } from "../lib/onboarding";
 import type {
   AgentRuntimeType,
   ChatMessageRecord,
@@ -14,6 +15,9 @@ interface AgentRecord {
   ownerUserId?: string | null;
   runtimeType: AgentRuntimeType;
   defaultProvider: "claude" | "codex" | "gemini" | "mastra";
+  /** Moon colour chosen in onboarding. */
+  avatar?: AvatarId;
+  onboardedAt?: string | null;
 }
 
 interface AgentLiveStatus {
@@ -62,6 +66,7 @@ export const Route = createFileRoute("/")({
 });
 
 function PlaygroundPage() {
+  const navigate = useNavigate();
   const [authUser, setAuthUser] = useState<string | null>(null);
   const [authMsg, setAuthMsg] = useState<string>("Not signed in");
   const [myAgentId, setMyAgentId] = useState<string | null>(null);
@@ -122,6 +127,11 @@ function PlaygroundPage() {
       const meRes = await fetch("/api/me/agent", { credentials: "include" });
       if (meRes.ok) {
         const meData = (await meRes.json()) as { agent: AgentRecord };
+        // A personal agent that hasn't been set up yet goes through onboarding first.
+        if (meData.agent.onboardedAt === null) {
+          void navigate({ to: "/welcome", replace: true });
+          return;
+        }
         resolvedMyId = meData.agent.id;
         setMyAgentId(meData.agent.id);
         if (preferMyAgent) {
@@ -568,7 +578,8 @@ function PlaygroundPage() {
                 </span>
                 <span style={{ color: "#a371f7" }}>● ALWAYS-ON WEB</span>
               </div>
-              <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>
+              <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
+                {agent.avatar ? <AgentMoon avatar={agent.avatar} /> : null}
                 {agent.name}
               </div>
               <div style={{ fontSize: 12, color: "#9da7b3" }}>
@@ -1002,5 +1013,24 @@ function PlaygroundPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+/** The agent's moon, in the colour chosen in onboarding. */
+function AgentMoon({ avatar }: { avatar: AvatarId }) {
+  const { moon, tint, name } = avatarOf(avatar);
+  return (
+    <span
+      role="img"
+      aria-label={`${name} moon`}
+      data-avatar={avatar}
+      style={{
+        width: 14,
+        height: 14,
+        borderRadius: "50%",
+        flexShrink: 0,
+        background: `radial-gradient(circle at 32% 28%, ${tint} 0%, ${moon} 45%, #000000aa 100%)`,
+      }}
+    />
   );
 }

@@ -2,6 +2,7 @@
 @import "./tokens.css";
 @import "./motion.css";
 @import "./scene.css";
+@import "./onboarding.css";
 
 /* Only role tokens exist as colours: the default palette is removed so a
    stray `bg-zinc-800` fails the build instead of shipping. */

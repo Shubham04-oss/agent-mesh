@@ -14,9 +14,10 @@ export const BASE_SYSTEM_INSTRUCTIONS = [
   "Use `dispatchToAgentTool` to ask questions or delegate scoped work to teammates' agents; web-based agents reply live in real time while respecting `agent_grants` and memory boundaries.",
   "Use `getThreadHistoryTool` when you need context from an existing agent thread in this organization.",
   "Use `triggerRoutineTool` to start durable Cloudflare Workflow routines.",
-  "ALWAYS call `requestHumanApprovalTool` before any irreversible external action (merging code, sending external emails/messages, deleting data, or modifying billing/permissions).",
   "Be concise, factual, and respect each agent's memory boundary.",
 ].join("\n");
+
+export type ApprovalPolicy = "always" | "external_actions" | "never";
 
 export interface CloudMastraOptions {
   agentId?: string;
@@ -24,8 +25,56 @@ export interface CloudMastraOptions {
   agentKind?: string;
   isPeerCall?: boolean;
   memoryBoundary?: "none" | "work_only" | "team_shared";
+  /** The owner's `agents.approval_policy`; defaults to `external_actions`. */
+  approvalPolicy?: ApprovalPolicy;
   /** Optional portable Eve-style AGENT.md / MEMORY.md context loaded from R2. */
   extraInstructions?: string;
+}
+
+/**
+ * How the agent uses `requestHumanApprovalTool`, from `agents.approval_policy`
+ * (chosen in onboarding step 3).
+ *
+ * ponytail: this only steers the model. Tool calls are not gated on the policy
+ * yet: neither this agent's tools nor the daemons' `/mcp/composio/:agentId`
+ * proxy check it. The follow-up classifies Composio tool slugs on both paths,
+ * creates an `approvals` row and replays the approved call with an
+ * `idempotencyKey` so it can't run twice.
+ */
+export function approvalPolicyInstructions(policy: ApprovalPolicy = "external_actions"): string {
+  switch (policy) {
+    case "always":
+      return "APPROVAL POLICY (ask me first): ALWAYS call `requestHumanApprovalTool` and wait for the decision before ANY action that changes anything (writing or editing files, sending, posting, creating, updating, deleting, paying, merging, triggering routines or delegating work). Reading and drafting for the user to review need no approval.";
+    case "never":
+      return "APPROVAL POLICY (act on its own): do NOT call `requestHumanApprovalTool`. Do the work, then report clearly what you did so it can be reviewed in Activity.";
+    case "external_actions":
+      return "APPROVAL POLICY (ask for the big things): read, draft and organize on your own. ALWAYS call `requestHumanApprovalTool` before anything that leaves the workspace or can't be undone: sending emails or messages, posting, creating or deleting data in connected apps, paying or buying, merging code, or modifying billing/permissions.";
+  }
+}
+
+/** The agent's system instructions: role, peer notice, base rules, approval policy, R2 home context. */
+export function buildSystemInstructions(options: CloudMastraOptions = {}): string {
+  const sections: string[] = [];
+  if (options.agentName || options.agentId) {
+    const label = options.agentName ?? options.agentId;
+    const roleLine =
+      options.agentKind === "personal"
+        ? `You are **${label}** (\`${options.agentId ?? "personal-agent"}\`), the user's central personal agent in Agent Mesh.`
+        : `You are **${label}** (\`${options.agentId ?? "mesh-agent"}\`), a ${options.agentKind ?? "cloud"} agent in Agent Mesh.`;
+    sections.push(roleLine);
+  }
+  if (options.isPeerCall) {
+    sections.push(
+      `PEER REQUEST NOTICE: You are answering a scoped peer request from a teammate's agent (memoryBoundary=${options.memoryBoundary ?? "work_only"}). Answer concisely using only allowed work context; do not leak private personal notes or attempt to modify your home files.`,
+    );
+  }
+  sections.push(BASE_SYSTEM_INSTRUCTIONS);
+  sections.push(approvalPolicyInstructions(options.approvalPolicy));
+  if (options.extraInstructions) {
+    sections.push(`---\n## Agent Home Context (R2)\n${options.extraInstructions}`);
+  }
+
+  return sections.join("\n\n");
 }
 
 /**
@@ -44,29 +93,11 @@ export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
     headers,
   });
 
-  const sections: string[] = [];
-  if (options.agentName || options.agentId) {
-    const label = options.agentName ?? options.agentId;
-    const roleLine =
-      options.agentKind === "personal"
-        ? `You are **${label}** (\`${options.agentId ?? "personal-agent"}\`), the user's central personal agent in Agent Mesh.`
-        : `You are **${label}** (\`${options.agentId ?? "mesh-agent"}\`), a ${options.agentKind ?? "cloud"} agent in Agent Mesh.`;
-    sections.push(roleLine);
-  }
-  if (options.isPeerCall) {
-    sections.push(
-      `PEER REQUEST NOTICE: You are answering a scoped peer request from a teammate's agent (memoryBoundary=${options.memoryBoundary ?? "work_only"}). Answer concisely using only allowed work context; do not leak private personal notes or attempt to modify your home files.`,
-    );
-  }
-  sections.push(BASE_SYSTEM_INSTRUCTIONS);
-  if (options.extraInstructions) {
-    sections.push(`---\n## Agent Home Context (R2)\n${options.extraInstructions}`);
-  }
-
   const primaryAgent = new Agent({
     id: options.agentId ?? "system-triage",
     name: options.agentName ?? "System Triage & Coordinator",
-    instructions: sections.join("\n\n"),
+    instructions: buildSystemInstructions(options),
+    // ponytail: no tool here is gated on options.approvalPolicy yet; see approvalPolicyInstructions.
     model: anthropic(modelId),
     tools: meshCloudTools,
   });
