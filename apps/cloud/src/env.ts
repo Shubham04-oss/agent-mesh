@@ -56,7 +56,7 @@ export interface Env {
   LOADER?: WorkerLoader;
   /** Workers AI, used for embeddings through the `mandate` AI Gateway. */
   AI?: Ai;
-  /** Vectorize index for per-agent vector memory (namespace = agentId). */
+  /** Vectorize index for per-agent vector memory (filtered by the `agentId` metadata index). */
   MEMORY_INDEX?: Vectorize;
   /** AI Search instance indexing the `agent-mesh-homes` R2 bucket. */
   HOME_SEARCH?: AiSearchInstance;

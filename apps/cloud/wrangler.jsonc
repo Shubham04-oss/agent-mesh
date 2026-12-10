@@ -51,7 +51,9 @@
   "ai": {
     "binding": "AI"
   },
-  // Provision: wrangler vectorize create agent-mesh-memory --dimensions=1024 --metric=cosine
+  // Provision (metadata index BEFORE the first vector is written; see README):
+  //   wrangler vectorize create agent-mesh-memory --dimensions=1024 --metric=cosine
+  //   wrangler vectorize create-metadata-index agent-mesh-memory --property-name=agentId --type=string
   "vectorize": [
     {
       "binding": "MEMORY_INDEX",

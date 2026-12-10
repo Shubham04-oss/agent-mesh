@@ -564,9 +564,9 @@ const SANDBOX_OWNER_ONLY =
 export const sandboxExecTool = createTool({
   id: "sandbox-exec",
   description:
-    "Run a bash command in your private Linux sandbox (Debian with Node.js 24, cwd /workspace, no internet). Use it when you need Linux tools or files that persist across calls; for a quick calculation prefer runCodeTool. Files are kept while you keep working (about 10 minutes idle). Output is capped at 16 KB.",
+    "Run a bash command in your private Linux sandbox (Debian with Node.js 24, cwd /workspace, no internet). Use it when you need Linux tools or files that persist across calls (read files with `cat`); for a quick calculation prefer runCodeTool. Files are kept while you keep working (about 10 minutes idle). Output is capped at 16 KB.",
   inputSchema: z.object({
-    command: z.string().min(1).max(4000).describe("Shell command, run with `sh -c`"),
+    command: z.string().min(1).max(4000).describe("Shell command, run with `bash -c`"),
     timeoutSeconds: z.number().int().min(1).max(60).default(30),
   }),
   outputSchema: z.object({
@@ -591,43 +591,13 @@ export const sandboxExecTool = createTool({
 });
 
 /**
- * Reads a file from /workspace in this agent's sandbox (owner turns only).
- */
-export const sandboxReadFileTool = createTool({
-  id: "sandbox-read-file",
-  description: "Read a text file from /workspace in your private Linux sandbox (first 16 KB).",
-  inputSchema: z.object({
-    path: z.string().min(1).describe("Path relative to /workspace (e.g. out/result.csv)"),
-  }),
-  outputSchema: z.object({
-    ok: z.boolean(),
-    path: z.string().optional(),
-    content: z.string().optional(),
-    truncated: z.boolean().optional(),
-    error: z.string().optional(),
-  }),
-  execute: async ({ path }, { requestContext }) => {
-    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
-    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
-    if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
-    try {
-      const safePath = normalizeAgentHomePath(path);
-      const result = await env.AGENT_SANDBOX.getByName(agentId).readFile(safePath);
-      return { ok: true, path: safePath, ...result };
-    } catch (err) {
-      return { ok: false, error: errorMessage(err) };
-    }
-  },
-});
-
-/**
  * Writes a file into /workspace in this agent's sandbox (owner turns only).
  */
 export const sandboxWriteFileTool = createTool({
   id: "sandbox-write-file",
   description: "Create or overwrite a text file under /workspace in your private Linux sandbox (max 256 KB).",
   inputSchema: z.object({
-    path: z.string().min(1).describe("Path relative to /workspace (e.g. main.py)"),
+    path: z.string().min(1).describe("Path relative to /workspace (e.g. main.js)"),
     content: z.string().max(256 * 1024),
   }),
   outputSchema: z.object({
@@ -750,7 +720,7 @@ async function embed(
 }
 
 /**
- * Stores a fact in this agent's vector memory (Vectorize namespace = agentId; owner turns only).
+ * Stores a fact in this agent's vector memory (tagged agentId/organizationId; owner turns only).
  */
 export const rememberTool = createTool({
   id: "remember",
@@ -781,7 +751,7 @@ export const rememberTool = createTool({
         {
           id,
           values,
-          namespace: agentId,
+          // Scoped by the `agentId` metadata index (namespaces are capped per index).
           metadata: { organizationId, agentId, text, createdAt: Date.now() },
         },
       ]);
@@ -821,11 +791,11 @@ export const recallTool = createTool({
       const vector = await embed(env, { queries: [query] });
       const result = await env.MEMORY_INDEX.query(vector, {
         topK,
-        namespace: agentId,
+        filter: { agentId },
         returnMetadata: "all",
       });
       const memories = result.matches
-        // Defense in depth: the namespace already scopes to this agent.
+        // Defense in depth: the agentId filter already scopes to this agent.
         .filter(
           (m) => m.metadata?.agentId === agentId && m.metadata?.organizationId === organizationId,
         )
@@ -900,7 +870,6 @@ export const meshCloudTools = {
   writeHomeFileTool,
   runCodeTool,
   sandboxExecTool,
-  sandboxReadFileTool,
   sandboxWriteFileTool,
   rememberTool,
   recallTool,

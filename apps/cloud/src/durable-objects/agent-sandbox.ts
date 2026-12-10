@@ -62,17 +62,6 @@ export class AgentSandbox extends DurableObject<Env> {
     return { exitCode, output: text, truncated, timedOut: exitCode === 124 || exitCode === 137 };
   }
 
-  async readFile(path: string): Promise<{ content: string; truncated: boolean }> {
-    const proc = await (await this.container()).exec(["cat", "--", path], {
-      cwd: SANDBOX_WORKDIR,
-      stdout: "pipe",
-      stderr: "combined",
-    });
-    const { text, truncated } = await readCapped(proc.stdout, SANDBOX_MAX_OUTPUT_BYTES);
-    if ((await proc.exitCode) !== 0) throw new Error(text.trim() || `Cannot read ${path}`);
-    return { content: text, truncated };
-  }
-
   async writeFile(path: string, content: string): Promise<void> {
     // The path is passed as an argument ("$1"), never interpolated into the script.
     const proc = await (await this.container()).exec(

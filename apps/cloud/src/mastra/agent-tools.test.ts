@@ -8,7 +8,6 @@ import {
   rememberTool,
   runCodeTool,
   sandboxExecTool,
-  sandboxReadFileTool,
   sandboxWriteFileTool,
   searchDocumentsTool,
 } from "./tools.js";
@@ -64,7 +63,6 @@ function ctx(
 function fakeSandboxNamespace() {
   const stub = {
     exec: vi.fn(async () => ({ exitCode: 0, output: "ok", truncated: false, timedOut: false })),
-    readFile: vi.fn(async () => ({ content: "x", truncated: false })),
     writeFile: vi.fn(async () => undefined),
   };
   const ns = { getByName: vi.fn(() => stub) };
@@ -97,7 +95,6 @@ describe("sandbox tools", () => {
     const peer = ctx(env, { hopDepth: 1 });
     for (const res of [
       await sandboxExecTool.execute!({ command: "id", timeoutSeconds: 5 }, peer),
-      await sandboxReadFileTool.execute!({ path: "a.txt" }, peer),
       await sandboxWriteFileTool.execute!({ path: "a.txt", content: "x" }, peer),
     ]) {
       expect(res).toMatchObject({ ok: false });
@@ -108,9 +105,12 @@ describe("sandbox tools", () => {
 
   it("rejects path traversal out of /workspace", async () => {
     const { ns, stub } = fakeSandboxNamespace();
-    const res = await sandboxReadFileTool.execute!({ path: "../etc/passwd" }, ctx(baseEnv({ AGENT_SANDBOX: ns })));
+    const res = await sandboxWriteFileTool.execute!(
+      { path: "../etc/passwd", content: "x" },
+      ctx(baseEnv({ AGENT_SANDBOX: ns })),
+    );
     expect(res).toMatchObject({ ok: false });
-    expect(stub.readFile).not.toHaveBeenCalled();
+    expect(stub.writeFile).not.toHaveBeenCalled();
   });
 
   it("reports 'not configured' without the binding", async () => {
@@ -204,7 +204,6 @@ describe("AgentSandbox Durable Object", () => {
     const sandbox = new AgentSandbox(state as never, baseEnv());
     await sandbox.exec("env", 5);
     await sandbox.writeFile("a.txt", "hello");
-    await sandbox.readFile("a.txt");
     const everything = JSON.stringify(calls);
     for (const secret of Object.values(SECRETS)) expect(everything).not.toContain(secret);
   });
@@ -250,7 +249,7 @@ describe("runCode tool (Dynamic Worker)", () => {
 });
 
 describe("vector memory tools", () => {
-  it("embeds through the mandate AI Gateway and scopes vectors to the agent namespace", async () => {
+  it("embeds through the mandate AI Gateway and scopes every query to the agentId metadata filter", async () => {
     const ai = fakeAi();
     const index = {
       upsert: vi.fn(async () => ({ mutationId: "m1" })),
@@ -258,7 +257,7 @@ describe("vector memory tools", () => {
         count: 2,
         matches: [
           { id: "mem_1", score: 0.9, metadata: { agentId: "agent-alice", organizationId: "org-1", text: "Likes tea" } },
-          // Would only appear if the namespace were ignored; must still be dropped.
+          // Would only appear if the filter were ignored; must still be dropped.
           { id: "mem_x", score: 0.8, metadata: { agentId: "agent-bob", organizationId: "org-1", text: "Bob secret" } },
         ],
       })),
@@ -273,11 +272,11 @@ describe("vector memory tools", () => {
       { gateway: { id: "mandate" } },
     );
     const vector = (index.upsert.mock.calls[0] as unknown as [Array<Record<string, any>>])[0][0]!;
-    expect(vector.namespace).toBe("agent-alice");
+    expect(vector.namespace).toBeUndefined();
     expect(vector.metadata).toMatchObject({ agentId: "agent-alice", organizationId: "org-1", text: "Likes tea" });
 
     const recalled = await recallTool.execute!({ query: "drinks?", topK: 5 }, ctx(env));
-    expect((index.query.mock.calls[0] as unknown[])[1]).toMatchObject({ namespace: "agent-alice", topK: 5 });
+    expect((index.query.mock.calls[0] as unknown[])[1]).toMatchObject({ filter: { agentId: "agent-alice" }, topK: 5 });
     expect(ai.run).toHaveBeenLastCalledWith(
       MEMORY_EMBEDDING_MODEL,
       { queries: ["drinks?"] },
