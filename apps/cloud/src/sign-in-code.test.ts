@@ -72,6 +72,21 @@ describe("sendSignInCode", () => {
   });
 });
 
+describe("ENVIRONMENT fails safe", () => {
+  // Only an exact "development" enables dev behaviour; unset or misspelled counts as production.
+  for (const value of [undefined, "", "Development", "dev"]) {
+    it(`treats ENVIRONMENT=${JSON.stringify(value)} as production`, async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { env } = fakeEnv({ ENVIRONMENT: value as unknown as string });
+
+      await expect(sendSignInCode(env, "user@example.com", "424242")).rejects.toThrow(/not configured/);
+      expect(log).not.toHaveBeenCalled();
+      const res = await guardSignInCodeRequest(env, post(SEND_URL, { email: "a@b.co", type: "sign-in" }));
+      expect(res?.status).toBe(503);
+    });
+  }
+});
+
 describe("guardSignInCodeRequest", () => {
   it("ignores other auth routes", async () => {
     const { env, limitKeys } = fakeEnv();

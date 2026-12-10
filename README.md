@@ -25,6 +25,7 @@ templates/
 
 ```bash
 cp .env.example .env
+cp .env.example apps/cloud/.dev.vars   # read by `wrangler dev`; keeps ENVIRONMENT=development locally
 pnpm install
 pnpm typecheck
 pnpm test
