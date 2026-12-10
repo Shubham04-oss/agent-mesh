@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { and, desc, eq } from "drizzle-orm";
 import { ComposioWebhookPayloadError, type IncomingTriggerPayload } from "@composio/core";
 import { schema } from "@agent-mesh/db";
 import {
@@ -17,7 +19,7 @@ import {
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
-import { createCloudMastra } from "./mastra/index.js";
+import { runMastraTurn } from "./mastra/runner.js";
 import { AgentRoutineWorkflow } from "./workflows/agent-routine.js";
 
 const app = new Hono<{
@@ -320,17 +322,203 @@ app.post("/api/routines/trigger", async (c) => {
   return c.json({ workflowInstanceId: instance.id, status: "started" }, 202);
 });
 
-// Cloud System Agent (Mastra -> Cloudflare AI Gateway -> AWS Bedrock / GCP Vertex)
-app.post("/api/system-agent/chat", async (c) => {
-  const body = (await c.req.json()) as { prompt?: string };
-  if (!body.prompt) {
-    return c.json({ error: "prompt is required" }, 400);
+// Live Mastra Cloud Agent chat (supports both SSE streaming & JSON)
+const AgentChatSchema = z.object({
+  prompt: z.string().min(1),
+  threadId: z.string().min(1).default("default-cloud-thread"),
+});
+
+app.post("/api/agents/:agentId/chat", async (c) => {
+  const agentId = c.req.param("agentId");
+  const organizationId = c.get("organizationId")!; // enforced by /api/agents/:agentId/* middleware
+  const userId = c.get("userId");
+
+  const parsed = AgentChatSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
 
-  const mastra = createCloudMastra(c.env);
-  const agent = mastra.getAgent("systemTriageAgent");
-  const response = await agent.generate(body.prompt);
-  return c.json({ output: response.text });
+  const wantsStream =
+    c.req.query("stream") === "true" ||
+    (c.req.header("accept") ?? "").includes("text/event-stream");
+
+  if (wantsStream) {
+    return streamSSE(c, async (stream) => {
+      try {
+        await runMastraTurn({
+          env: c.env,
+          organizationId,
+          agentId,
+          threadId: parsed.data.threadId,
+          prompt: parsed.data.prompt,
+          userId,
+          onEvent: async (evt) => {
+            await stream.writeSSE({
+              event: evt.type,
+              data: JSON.stringify(evt),
+            });
+          },
+        });
+      } catch (err) {
+        await stream.writeSSE({
+          event: "error",
+          data: JSON.stringify({
+            type: "error",
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        });
+      }
+    });
+  }
+
+  const result = await runMastraTurn({
+    env: c.env,
+    organizationId,
+    agentId,
+    threadId: parsed.data.threadId,
+    prompt: parsed.data.prompt,
+    userId,
+  });
+  return c.json(result);
+});
+
+// Cloud System Agent shortcut (Mastra -> Cloudflare AI Gateway -> AWS Bedrock / GCP Vertex)
+app.post("/api/system-agent/chat", async (c) => {
+  const organizationId = c.get("organizationId");
+  if (!organizationId) {
+    return c.json({ error: "No active organization" }, 403);
+  }
+  const parsed = AgentChatSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
+  }
+
+  const systemAgent = await withDb(c.env, (db) =>
+    db.query.agents.findFirst({
+      columns: { id: true },
+      where: (a, { and: andOp, eq: eqOp }) =>
+        andOp(eqOp(a.organizationId, organizationId), eqOp(a.kind, "system")),
+    }),
+  );
+  if (!systemAgent) {
+    return c.json({ error: "No system agent configured for organization" }, 404);
+  }
+
+  const result = await runMastraTurn({
+    env: c.env,
+    organizationId,
+    agentId: systemAgent.id,
+    threadId: parsed.data.threadId,
+    prompt: parsed.data.prompt,
+    userId: c.get("userId"),
+  });
+  return c.json(result);
+});
+
+// Org Approval Inbox (human-in-the-loop gates requested by Mastra or BYOS agents)
+app.get("/api/approvals", async (c) => {
+  const organizationId = c.get("organizationId");
+  if (!organizationId) {
+    return c.json({ error: "No active organization" }, 403);
+  }
+
+  const rows = await withDb(c.env, (db) =>
+    db
+      .select()
+      .from(schema.approvals)
+      .where(eq(schema.approvals.organizationId, organizationId))
+      .orderBy(desc(schema.approvals.createdAt))
+      .limit(50),
+  );
+  return c.json({ approvals: rows });
+});
+
+const DecideApprovalSchema = z.object({
+  decision: z.enum(["approved", "rejected"]),
+  note: z.string().optional(),
+});
+
+app.post("/api/approvals/:approvalId/decide", async (c) => {
+  const organizationId = c.get("organizationId");
+  const userId = c.get("userId");
+  if (!organizationId || !userId) {
+    return c.json({ error: "No active organization" }, 403);
+  }
+
+  const parsed = DecideApprovalSchema.safeParse(
+    await c.req.json().catch(() => null),
+  );
+  if (!parsed.success) {
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
+  }
+
+  const approvalId = c.req.param("approvalId");
+  const updated = await withDb(c.env, async (db) => {
+    const existing = await db.query.approvals.findFirst({
+      where: (row, { and: andOp, eq: eqOp }) =>
+        andOp(
+          eqOp(row.id, approvalId),
+          eqOp(row.organizationId, organizationId),
+        ),
+    });
+    if (!existing) return null;
+    if (existing.status !== "pending") return { alreadyDecided: true as const, existing };
+
+    const decidedAt = new Date();
+    await db
+      .update(schema.approvals)
+      .set({
+        status: parsed.data.decision,
+        decidedByUserId: userId,
+        decidedAt,
+      })
+      .where(
+        and(
+          eq(schema.approvals.id, approvalId),
+          eq(schema.approvals.organizationId, organizationId),
+        ),
+      );
+
+    await db.insert(schema.auditLogs).values({
+      id: `aud_${crypto.randomUUID()}`,
+      organizationId,
+      actorUserId: userId,
+      action: `approval.${parsed.data.decision}`,
+      resourceType: "approval",
+      resourceId: approvalId,
+      metadata: {
+        taskId: existing.taskId,
+        agentId: existing.agentId,
+        note: parsed.data.note ?? null,
+      },
+    });
+
+    return { alreadyDecided: false as const, existing };
+  });
+
+  if (!updated) {
+    return c.json({ error: "Approval not found" }, 404);
+  }
+  if (updated.alreadyDecided) {
+    return c.json({ error: "Approval already decided", status: updated.existing.status }, 409);
+  }
+
+  const actor = c.env.AGENT_ACTOR.get(
+    c.env.AGENT_ACTOR.idFromName(updated.existing.agentId),
+  );
+  await actor.notifyApprovalResolved({
+    type: "approval.resolve",
+    approvalId,
+    decision: parsed.data.decision,
+    decidedByUserId: userId,
+    note: parsed.data.note,
+  });
+
+  return c.json({
+    ok: true,
+    approvalId,
+    decision: parsed.data.decision,
+  });
 });
 
 // Composio: account connection + trigger management (session auth + agent-org middleware above)

@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { createDb } from "@agent-mesh/db";
 import {
   MeshFrameSchema,
+  type ApprovalRequestFrame,
+  type ApprovalResolveFrame,
   type ChatMessageRecord,
   type MeshFrame,
   type PeerAskFrame,
@@ -301,6 +303,64 @@ export class AgentActorDO extends DurableObject<Env> {
       "INSERT OR REPLACE INTO agent_meta (key, value) VALUES ('composio_session_id', ?)",
       sessionId,
     );
+  }
+
+  /**
+   * Persists a cloud Mastra agent turn/tool event in DO SQLite and fans it out to UI WebSockets.
+   */
+  async recordCloudTurn(input: {
+    threadId: string;
+    taskId: string;
+    role: ChatMessageRecord["role"];
+    senderAgentId: string | null;
+    kind: ChatMessageRecord["kind"];
+    content: string;
+    toolName?: string | null;
+    model?: string | null;
+  }): Promise<{ messageId: string }> {
+    const now = Date.now();
+    const messageId = `msg_${crypto.randomUUID()}`;
+    this.upsertSession(input.threadId, "mastra", input.model ?? null, null, now);
+    this.appendMessage({
+      id: messageId,
+      threadId: input.threadId,
+      taskId: input.taskId,
+      role: input.role,
+      senderAgentId: input.senderAgentId,
+      kind: input.kind,
+      content: input.content,
+      toolName: input.toolName ?? null,
+      createdAt: now,
+    });
+
+    if (input.role !== "user") {
+      this.broadcastToUi(
+        JSON.stringify({
+          type: "task.stream",
+          taskId: input.taskId,
+          threadId: input.threadId,
+          agentId: input.senderAgentId ?? "mastra",
+          kind: input.kind,
+          content: input.content,
+          toolName: input.toolName ?? undefined,
+          timestamp: now,
+        }),
+      );
+    }
+
+    return { messageId };
+  }
+
+  async notifyApprovalRequest(frame: ApprovalRequestFrame): Promise<void> {
+    this.broadcastToUi(JSON.stringify(frame));
+  }
+
+  async notifyApprovalResolved(frame: ApprovalResolveFrame): Promise<void> {
+    const serialized = JSON.stringify(frame);
+    for (const ws of this.ctx.getWebSockets("daemon")) {
+      ws.send(serialized);
+    }
+    this.broadcastToUi(serialized);
   }
 
   async scheduleNextAlarm(runAtMs: number): Promise<void> {

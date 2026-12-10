@@ -137,7 +137,11 @@ async function run() {
       (g) => g.subjectId === "agent-alice" && g.targetId === "agent-bob",
     ),
   );
-  console.log("   ✓ Better Auth session + org-demo fleet & grants verified");
+  const approvalsRes = await authedFetch("/api/approvals");
+  assert.equal(approvalsRes.status, 200);
+  const approvalsBody = (await approvalsRes.json()) as { approvals: unknown[] };
+  assert.ok(Array.isArray(approvalsBody.approvals));
+  console.log("   ✓ Better Auth session + org-demo fleet, grants, and approvals inbox verified");
 
   console.log("3. Testing UI WebSocket role isolation (must reject daemon spoofing)...");
   const uiWs = await openWs(`${CLOUD_WS}/ws/agent/agent-alice`, {

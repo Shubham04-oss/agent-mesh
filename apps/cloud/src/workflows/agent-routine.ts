@@ -5,7 +5,7 @@ import {
 } from "cloudflare:workers";
 import type { OfflinePolicy, TaskDispatchFrame } from "@agent-mesh/shared";
 import type { Env } from "../env.js";
-import { createCloudMastra } from "../mastra/index.js";
+import { runMastraTurn } from "../mastra/runner.js";
 
 export interface RoutineWorkflowParams {
   routineId: string;
@@ -56,12 +56,15 @@ export class AgentRoutineWorkflow extends WorkflowEntrypoint<
 
     if (!dispatchResult.delivered && offlinePolicy === "cloud_fallback") {
       const fallbackOutput = await step.do("mastra-cloud-fallback", async () => {
-        const mastra = createCloudMastra(this.env);
-        const triage = mastra.getAgent("systemTriageAgent");
-        const res = await triage.generate(
-          `Local agent ${agentId} is offline. Execute cloud fallback for routine:\n${prompt}`,
-        );
-        return res.text;
+        const res = await runMastraTurn({
+          env: this.env,
+          organizationId: event.payload.organizationId,
+          agentId,
+          threadId: `routine_thread_${routineId}`,
+          prompt: `Local agent ${agentId} is offline. Execute cloud fallback for routine:\n${prompt}`,
+          userId: null,
+        });
+        return res.output;
       });
 
       return {
