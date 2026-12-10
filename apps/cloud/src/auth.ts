@@ -29,6 +29,17 @@ export async function withDb<T>(env: Env, fn: (db: MeshDb) => Promise<T>): Promi
   }
 }
 
+/** emailOTP routes other than sending a sign-in code and signing in with it. */
+export const DISABLED_EMAIL_OTP_PATHS = [
+  "/email-otp/check-verification-otp",
+  "/email-otp/verify-email",
+  "/email-otp/request-password-reset",
+  "/forget-password/email-otp",
+  "/email-otp/reset-password",
+  "/email-otp/request-email-change",
+  "/email-otp/change-email",
+] as const;
+
 export function createAuth(env: Env, db: MeshDb) {
 
   return betterAuth({
@@ -62,12 +73,15 @@ export function createAuth(env: Env, db: MeshDb) {
       env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
         ? { google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } }
         : {},
+    // emailOTP also mounts password-reset, email-verification and change-email routes. Those flows
+    // are out of scope and would let anyone guess an unsent reset code, so they are turned off (404).
+    disabledPaths: [...DISABLED_EMAIL_OTP_PATHS],
     // Personal workspace on sign-up + active organization on every new session.
     databaseHooks: personalWorkspaceHooks(db),
     plugins: [
-      // Sign in with a one-time code sent by email (6 digits, 5 min expiry, 3 attempts per code).
+      // Sign in with a one-time code sent by email (8 digits, 5 min expiry, 3 attempts per code).
       emailOTP({
-        otpLength: 6,
+        otpLength: 8,
         expiresIn: 300,
         allowedAttempts: 3,
         storeOTP: "hashed",
