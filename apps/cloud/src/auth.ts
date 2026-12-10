@@ -3,6 +3,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { organization } from "better-auth/plugins";
 import { createDb, schema, type MeshDb } from "@agent-mesh/db";
 import type { Env } from "./env.js";
+import { personalWorkspaceHooks } from "./personal-workspace.js";
 
 /**
  * Better Auth configured for Cloudflare Workers + AWS RDS Postgres (via Hyperdrive).
@@ -53,6 +54,8 @@ export function createAuth(env: Env, db: MeshDb) {
     emailAndPassword: {
       enabled: true,
     },
+    // Personal workspace on sign-up + active organization on every new session.
+    databaseHooks: personalWorkspaceHooks(db),
     plugins: [
       organization({
         teams: {
