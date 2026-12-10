@@ -23,7 +23,7 @@ export function WarpOverlay() {
 export function AppArrival({ children }: { children: ReactNode }) {
   const phase = useWarpPhase();
   return (
-    <div className="app-root isolate" data-arrive={phase === "arrive" || undefined}>
+    <div className="app-root isolate" data-arrive={phase === "arrive" ? "true" : phase === "handoff" ? "hold" : undefined}>
       {children}
     </div>
   );

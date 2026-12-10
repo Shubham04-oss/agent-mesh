@@ -7,14 +7,18 @@ import { useSyncExternalStore } from "react";
  *                  scale 1.7 with a 6px blur (1.3s, ease-in-expo); 64 streaks
  *                  fly from the screen centre (900ms each, staggered 0–700ms);
  *                  one soft flash peaks at ~1150ms.
- *   arrive 1350ms  the router has moved to the workspace; it arrives from
- *                  scale 1.04 and a 10px blur over 800ms.
+ *   handoff 1350ms the app is held invisible while the router swaps the auth
+ *                  page for the workspace, so neither a resting auth page nor
+ *                  an un-faded workspace can paint for a frame.
+ *   arrive         the workspace arrives from scale 1.04 and a 10px blur
+ *                  over 800ms. The auth page is already unmounted, so nothing
+ *                  behind it can snap back while it fades in.
  *   idle   2300ms  the overlay unmounts.
  *
  * The overlay lives in __root.tsx so the navigation can't cut it off.
  * Reduced motion: no zoom, warp or flash; the workspace fades in over 300ms.
  */
-export type WarpPhase = "idle" | "launch" | "arrive";
+export type WarpPhase = "idle" | "launch" | "handoff" | "arrive";
 
 export const WARP_NAVIGATE_MS = 1350;
 export const WARP_ARRIVE_MS = 800;
@@ -54,7 +58,10 @@ export function launchWarp(navigate: () => void | Promise<void>): Promise<void> 
   const reduced = prefersReducedMotion();
   return new Promise((resolve) => {
     const handOff = async () => {
+      set("handoff");
       await navigate();
+      // Let the workspace commit while still hidden, then start its arrival.
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
       set("arrive");
       window.setTimeout(() => {
         set("idle");

@@ -372,6 +372,8 @@
   40% { opacity: 0.6; }
   100% { opacity: 0; }
 }
+/* Held invisible for the route swap (no transition, no animation). */
+.app-root[data-arrive="hold"] { opacity: 0; }
 /* The workspace arrives out of the light. */
 .app-root[data-arrive="true"] {
   animation: app-arrive 800ms cubic-bezier(0.16, 1, 0.3, 1) both;
