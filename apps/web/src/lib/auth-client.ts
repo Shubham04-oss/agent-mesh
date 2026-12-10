@@ -27,7 +27,7 @@ export function describeAuthError(error: AuthError | null | undefined): string {
   if (!error) return "Something went wrong. Try again.";
   switch (error.code) {
     case "INVALID_EMAIL_OR_PASSWORD":
-      return "That email and password don't match.";
+      return "That email and password don’t match. Try again, or email yourself a code.";
     case "INVALID_EMAIL":
       return "Enter a valid email address.";
     case "USER_ALREADY_EXISTS":
@@ -38,16 +38,16 @@ export function describeAuthError(error: AuthError | null | undefined): string {
     case "PASSWORD_TOO_LONG":
       return "Use at most 128 characters.";
     case "INVALID_OTP":
-      return "That code isn't right. Check it and try again.";
+      return "That code didn’t work. Check the email and try again.";
     case "OTP_EXPIRED":
       return "That code has expired. Send a new one.";
     case "TOO_MANY_ATTEMPTS":
       return "Too many tries. Send a new code.";
     case "PROVIDER_NOT_FOUND":
-      return "Google sign-in isn't set up on this server yet.";
+      return "Google sign-in isn’t set up on this server yet.";
   }
   if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
-  if (error.status === 503) return "Email sign-in isn't set up on this server yet.";
-  if (error.status >= 500 || error.status === 0) return "We couldn't reach oryxa. Check your connection and try again.";
+  if (error.status === 503) return "Email sign-in isn’t set up on this server yet.";
+  if (error.status >= 500 || error.status === 0) return "We couldn’t reach oryxa. Check your connection and try again.";
   return error.message ?? "Something went wrong. Try again.";
 }

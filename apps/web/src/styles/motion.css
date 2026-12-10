@@ -136,8 +136,8 @@
   opacity: 0;
 }
 .t-success-check svg { display: block; overflow: visible; }
-/* 23 = ceil(getTotalLength()) + 1 of the check path in components/ui/success-check.tsx */
-.t-success-check svg path { stroke-dasharray: 23; stroke-dashoffset: 23; }
+/* 21 = ceil(getTotalLength()) of the check path in components/ui/success-check.tsx (20.15) */
+.t-success-check svg path { stroke-dasharray: 21; stroke-dashoffset: 21; }
 .t-success-check[data-state="in"] {
   animation:
     t-check-fade var(--check-opacity-dur) var(--check-ease-opacity) forwards,
@@ -197,17 +197,91 @@
   20%, 50% { opacity: 0; }
 }
 
-/* Auth page entrance (better-motion staged entrance): logo, heading, form
-   rise 12px out of a 4px blur, 100ms apart, once per page load. Pure CSS so
-   it runs from the server-rendered HTML. Reduced motion: opacity only. */
-.auth-enter {
-  animation: auth-enter 300ms var(--ease-smooth-out) both;
-  animation-delay: calc(var(--i, 0) * 100ms);
+/* ── Auth page entrance (owner-approved motion spec) ─────────── */
+/* First load only. Each item rises 12px out of a 4px blur over 500ms;
+   `--d` sets its delay (title + sub 0, Google 80, divider 120 (fade only),
+   fields 150/175/195, primary 200–215, footer 240–250 (fade only)). The
+   scene fades in over 700ms; its pill rises at 300ms and its headline at
+   380ms. Pure CSS so it runs from the server-rendered HTML. Reduced
+   motion: a short opacity fade with no delays. */
+.enter-rise {
+  animation: enter-rise 500ms var(--ease-smooth-out) both;
+  animation-delay: var(--d, 0ms);
 }
-@keyframes auth-enter {
-  from { opacity: 0; filter: blur(4px); translate: 0 12px; }
+.enter-fade {
+  animation: enter-fade 500ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+.enter-scene {
+  animation: enter-fade 700ms var(--ease-out) both;
+}
+@keyframes enter-rise {
+  from { opacity: 0; translate: 0 12px; filter: blur(4px); }
+}
+@keyframes enter-fade {
+  from { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .auth-enter { animation-name: auth-enter-fade; }
-  @keyframes auth-enter-fade { from { opacity: 0; } }
+  .enter-rise,
+  .enter-fade,
+  .enter-scene { animation: enter-fade 200ms var(--ease-out) both; animation-delay: 0ms; }
 }
+
+/* ── Steps (transitions.dev page side-by-side) ────────────────── */
+/* Every step of a flow sits in one grid cell. The active one is shown; the
+   others cross-fade out over 250ms toward the side they belong to (8px,
+   3px blur) and then become visibility:hidden, which also removes them
+   from the accessibility tree and the tab order. */
+.steps { display: grid; }
+.step {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth-out),
+    translate var(--duration-fast) var(--ease-smooth-out),
+    filter var(--duration-fast) var(--ease-smooth-out),
+    visibility 0s;
+}
+.step[data-active="false"] {
+  opacity: 0;
+  filter: blur(var(--blur-medium));
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth-out),
+    translate var(--duration-fast) var(--ease-smooth-out),
+    filter var(--duration-fast) var(--ease-smooth-out),
+    visibility 0s linear var(--duration-fast);
+}
+.step[data-side="before"] { translate: calc(var(--distance-base) * -1) 0; }
+.step[data-side="after"] { translate: var(--distance-base) 0; }
+@media (prefers-reduced-motion: reduce) {
+  .step { translate: none !important; filter: none !important; }
+}
+
+/* ── Swap: two states stacked in one cell (labels, icons) ──────── */
+/* Busy labels and the password eye. The outgoing state leaves up 4px
+   through a 2px blur, the incoming one arrives from 4px below, 200ms.
+   Icons scale from 0.25 instead of travelling. Both share one grid cell,
+   so the control never changes width. */
+.swap { display: inline-grid; place-items: center; }
+.swap > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 200ms var(--ease-in-out),
+    translate 200ms var(--ease-in-out),
+    scale 200ms var(--ease-in-out),
+    filter 200ms var(--ease-in-out);
+}
+[data-swapped="true"] .swap > .swap-a { opacity: 0; filter: blur(2px); translate: 0 -4px; }
+[data-swapped="false"] .swap > .swap-b { opacity: 0; filter: blur(2px); translate: 0 4px; }
+[data-swapped] .swap > .swap-icon { translate: none; }
+[data-swapped="true"] .swap > .swap-icon.swap-a,
+[data-swapped="false"] .swap > .swap-icon.swap-b { scale: 0.25; }
+@media (prefers-reduced-motion: reduce) {
+  .swap > * { translate: none !important; scale: none !important; }
+}
+
+/* Error message reveal: the slot opens with grid rows (250ms) while the
+   text fades in (280ms). */
+.msg-text { opacity: 0; transition: opacity 280ms var(--ease-out); }
+.msg-text[data-shown="true"] { opacity: 1; }

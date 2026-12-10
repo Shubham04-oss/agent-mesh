@@ -1,10 +1,10 @@
 /*
  * Auth scene: a CSS stand-in for the owner's painted plates.
  *
- * Slot: <AuthScene art="/scenes/starry.webp" /> sets --scene-art, which
- * paints over the starfield and nebula. Until real plates land, the
- * starfield below is the art. Generated deterministically (seed 7) so the
- * sky never changes between builds.
+ * The real pictures load from VITE_SCENE_BASE_URL (lib/scenes.ts) and sit
+ * above this starfield; when no base URL is set, the starfield is the scene.
+ * Generated deterministically (seed 7) so the sky never changes between
+ * builds.
  */
 .auth-scene {
   position: absolute;
@@ -90,27 +90,12 @@
     radial-gradient(ellipse 52% 34% at 46% 78%, rgb(138 84 52 / 0.12), transparent 70%),
     radial-gradient(ellipse 30% 22% at 30% 40%, rgb(118 86 214 / 0.06), transparent 70%);
 }
-/* The painted plate, when provided, sits above the CSS sky. */
-.auth-scene__art {
-  position: absolute;
-  inset: 0;
-  background-image: var(--scene-art, none);
-  background-size: cover;
-  background-position: center;
-}
-/* Dark veil at the bottom so the headline reads on any plate. */
+/* Dark veil at the bottom so the headline reads on any picture. */
 .auth-scene__veil {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 45%, rgb(0 0 0 / 0.55) 72%, #000 100%);
-}
-/* Below desktop the scene is a short band above the form, fading down. */
-@media (max-width: 1023px) {
-  .auth-scene {
-    -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent);
-    mask-image: linear-gradient(180deg, #000 30%, transparent);
-  }
-  .auth-scene__veil { display: none; }
+  background: linear-gradient(180deg, transparent 55%, rgb(0 0 0 / 0.8) 100%);
+  pointer-events: none;
 }
 
 /* Faint glow at the top of the form side. */

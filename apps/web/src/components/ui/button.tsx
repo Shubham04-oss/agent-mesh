@@ -53,8 +53,10 @@ export const buttonVariants = cva(
 
 type ButtonBaseProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> &
   Omit<VariantProps<typeof buttonVariants>, "iconOnly"> & {
-    /** Shows a spinner in place of the label, keeps the width, sets aria-busy. */
+    /** Busy state: sets aria-busy, ignores clicks, keeps the width. */
     loading?: boolean;
+    /** What the label swaps to while busy, e.g. "Signing in". */
+    loadingLabel?: string;
     /** Leading icon, drawn at the label's stroke weight. */
     icon?: ReactNode;
     /** Trailing arrow that slides on hover: use on forward actions. */
@@ -67,7 +69,7 @@ export type ButtonProps =
   | (ButtonBaseProps & { iconOnly: true; "aria-label": string; children: ReactNode });
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant, size, iconOnly = false, loading = false, icon, arrow = false, children, type = "button", onClick, ...props },
+  { className, variant, size, iconOnly = false, loading = false, loadingLabel, icon, arrow = false, children, type = "button", onClick, ...props },
   ref,
 ) {
   return (
@@ -86,21 +88,45 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       )}
       {...props}
     >
-      <span className={cn("inline-flex items-center gap-2", loading && "invisible")}>
-        {icon}
-        {children}
-        {arrow ? (
-          <ArrowRightIcon
-            aria-hidden
-            className="size-4 transition-transform duration-(--duration-fast) ease-smooth-out motion-safe:group-enabled/button:group-hover/button:translate-x-[3px]"
-          />
-        ) : null}
-      </span>
-      {loading ? (
-        <span className="absolute inset-0 grid place-items-center">
-          <SpinnerIcon aria-hidden className="size-[18px]" />
+      {arrow || loadingLabel ? (
+        // Label and arrow cross-swap with their busy versions in place
+        // (motion.css › Swap), so the button never changes width.
+        <span data-swapped={loading} className="inline-flex items-center gap-2.5">
+          {icon}
+          <span className="swap">
+            <span className="swap-a" aria-hidden={loading && Boolean(loadingLabel)}>
+              {children}
+            </span>
+            {loadingLabel ? (
+              <span className="swap-b" aria-hidden={!loading}>
+                {loadingLabel}
+              </span>
+            ) : null}
+          </span>
+          {arrow ? (
+            <span className="swap" aria-hidden>
+              <span className="swap-a swap-icon flex">
+                <ArrowRightIcon className="transition-[translate] duration-200 ease-smooth-out motion-safe:group-enabled/button:group-hover/button:translate-x-[3px]" />
+              </span>
+              <span className="swap-b swap-icon flex">
+                <SpinnerIcon />
+              </span>
+            </span>
+          ) : null}
         </span>
-      ) : null}
+      ) : (
+        <>
+          <span className={cn("inline-flex items-center gap-2.5", loading && "invisible")}>
+            {icon}
+            {children}
+          </span>
+          {loading ? (
+            <span className="absolute inset-0 grid place-items-center">
+              <SpinnerIcon aria-hidden />
+            </span>
+          ) : null}
+        </>
+      )}
     </button>
   );
 });

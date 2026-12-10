@@ -59,24 +59,28 @@
 
   /* ── Ink (text + icons) ───────────────────────────────────── */
   --ink-primary: #ededed; /* 17.9:1 on black, 14.5:1 on glass */
-  --ink-secondary: #a1a1aa; /* 8.2:1 on black, 6.6:1 on glass */
-  --ink-muted: #8e8e96; /* 6.5:1 on black, 5.2:1 on glass */
-  --ink-placeholder: #7c7c85; /* 5.1:1 on black */
+  --ink-strong: #ffffff; /* headings and scene headline */
+  --ink-secondary: #a1a1a6; /* 8.2:1 on black, 6.6:1 on glass */
+  --ink-on-scene: #c7c7cc; /* scene sub-headline, 12.5:1 on black */
+  --ink-muted: #8a8a8f; /* 6.1:1 on black, 4.95:1 on glass */
+  --ink-placeholder: #7d7d84; /* 5.1:1 on black */
   --ink-inverse: #000000; /* on the white primary button */
 
   /* ── Lines ────────────────────────────────────────────────── */
-  --line-hairline: #ffffff14; /* dividers, field edge at rest */
+  --line-hairline: #ffffff14; /* field edge at rest */
+  --line-divider: #ffffff1a; /* "or with email" rules */
   --line-ghost: #ffffff1c; /* ghost button edge */
   --line-glass: #ffffff12; /* glass surface edge */
   --line-field-focus: #ffffff40;
   --line-field-halo: #ffffff08;
-  --line-focus: #ededed; /* keyboard focus ring, 17.9:1 on black */
+  --line-focus: #ffffffb3; /* keyboard focus ring, renders #b3b3b3: 10:1 on black */
 
   /* ── Accents: one meaning each ────────────────────────────── */
   --accent-agent: #a3b2f5; /* periwinkle: the agent speaking or acting */
   --accent-attention: #d98e62; /* gold: ONLY "needs you" */
   --accent-live: #6fd0a0; /* green: live / done */
-  --accent-danger: #f87171; /* red: errors. 7.6:1 on black */
+  --accent-danger: #f0b8b3; /* error text, 12.2:1 on black */
+  --accent-danger-ring: #e4aaa6; /* 1px ring on an invalid field */
 
   /* ── Primary button ───────────────────────────────────────── */
   --button-primary-fill: linear-gradient(180deg, #ffffff, #e4e4e7);
@@ -88,7 +92,7 @@
   --shadow-ghost: inset 0 0 0 0.5px var(--line-ghost);
   --shadow-field: inset 0 0 0 0.5px var(--line-hairline);
   --shadow-field-focus: inset 0 0 0 0.5px var(--line-field-focus), 0 0 0 4px var(--line-field-halo);
-  --shadow-field-error: inset 0 0 0 0.5px #f8717199, 0 0 0 4px #f8717114;
+  --shadow-field-error: inset 0 0 0 1px var(--accent-danger-ring);
   --shadow-glass: inset 0 0 0 0.5px var(--line-glass), 0 8px 24px -12px #000000cc;
 
   /* ── Glass blur ───────────────────────────────────────────── */
@@ -100,8 +104,14 @@
   --radius-dialog: 24px;
   --radius-item: 10px;
 
+  /* ── Agent orb (Atlas): the pearl in the floating pill ─────── */
+  --orb-atlas: radial-gradient(circle at 34% 28%, #ffffff 0%, #bdbdc4 45%, #2a2a2e 100%);
+  --shadow-orb: inset 0 1px 0 #ffffff66, inset 0 -4px 10px #00000066, 0 10px 24px -10px #bdbdc488;
+
   /* ── Layout ───────────────────────────────────────────────── */
   --auth-column: 400px;
+  --auth-side: 640px; /* form side incl. padding; the scene fills the rest minus overlap */
+  --auth-scene-inset: 460px; /* the scene starts this far from the left edge */
   --auth-gap: 18px;
   --control-lg: 50px;
   --control-md: 40px;

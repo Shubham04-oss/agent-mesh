@@ -24,18 +24,22 @@
   --color-track: var(--surface-track);
 
   --color-ink: var(--ink-primary);
+  --color-ink-strong: var(--ink-strong);
+  --color-ink-on-scene: var(--ink-on-scene);
   --color-ink-secondary: var(--ink-secondary);
   --color-ink-muted: var(--ink-muted);
   --color-ink-placeholder: var(--ink-placeholder);
   --color-ink-inverse: var(--ink-inverse);
 
   --color-hairline: var(--line-hairline);
+  --color-divider: var(--line-divider);
   --color-focus: var(--line-focus);
 
   --color-agent: var(--accent-agent);
   --color-attention: var(--accent-attention);
   --color-live: var(--accent-live);
   --color-danger: var(--accent-danger);
+  --color-danger-ring: var(--accent-danger-ring);
 
   --radius-field: var(--radius-field);
   --radius-surface: var(--radius-surface);
@@ -49,6 +53,7 @@
   --shadow-field-focus: var(--shadow-field-focus);
   --shadow-field-error: var(--shadow-field-error);
   --shadow-glass: var(--shadow-glass);
+  --shadow-orb: var(--shadow-orb);
 
   --ease-smooth-out: var(--ease-smooth-out);
   --ease-press: var(--press-ease);

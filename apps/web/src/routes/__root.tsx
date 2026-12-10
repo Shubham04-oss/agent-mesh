@@ -28,6 +28,7 @@ export const Route = createRootRoute({
         crossOrigin: "anonymous",
       },
       { rel: "stylesheet", href: appCss },
+      { rel: "icon", href: "/brand/oryxa-app-icon.svg", type: "image/svg+xml" },
     ],
   }),
   component: RootComponent,

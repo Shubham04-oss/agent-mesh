@@ -5,7 +5,7 @@ import {
   ArrowRightIcon,
   Button,
   ChevronDownIcon,
-  CloseIcon,
+  XIcon,
   Dialog,
   Divider,
   Field,
@@ -60,7 +60,7 @@ function UiKitPage() {
           </Button>
           <Tooltip content="Close the panel">
             <Button iconOnly variant="ghost" size="md" aria-label="Close the panel">
-              <CloseIcon aria-hidden />
+              <XIcon aria-hidden />
             </Button>
           </Tooltip>
           <Tooltip content="Next step" side="bottom">

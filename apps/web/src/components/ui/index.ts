@@ -1,5 +1,5 @@
 export { Button, buttonVariants, type ButtonProps } from "./button";
-export { Field, Input, PasswordInput, useFieldControl, type FieldProps } from "./field";
+export { Field, Input, PasswordInput, Shake, useFieldControl, type FieldProps } from "./field";
 export { Divider } from "./divider";
 export { OtpInput } from "./otp-input";
 export { Switch } from "./switch";

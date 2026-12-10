@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
 import { cn } from "../../lib/cn";
-import { CloseIcon } from "./icons";
+import { XIcon } from "./icons";
 
 export interface DialogProps {
   trigger?: ReactElement;
@@ -56,7 +56,7 @@ export function Dialog({ trigger, open, onOpenChange, title, description, childr
                 "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus",
               )}
             >
-              <CloseIcon aria-hidden />
+              <XIcon aria-hidden />
             </BaseDialog.Close>
           </BaseDialog.Popup>
         </BaseDialog.Viewport>

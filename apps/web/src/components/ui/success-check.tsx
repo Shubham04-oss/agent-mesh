@@ -2,10 +2,11 @@ import { useEffect, useRef } from "react";
 import { cn } from "../../lib/cn";
 
 /**
- * Success moment (transitions.dev success check): fade + rotate + bob + path
- * draw. Mount it when the action has succeeded; it plays once.
+ * Success moment (transitions.dev success check): a 56px green circle whose
+ * check fades in, rotates 80° → 0 out of a 10px blur, bobs up 40px and draws
+ * its stroke over 500ms after 80ms. Mount it when the action has succeeded.
  */
-export function SuccessCheck({ className, label = "Done" }: { className?: string; label?: string }) {
+export function SuccessCheck({ className }: { className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     // Flip on the next frame so the keyframes start from the "out" state.
@@ -13,13 +14,18 @@ export function SuccessCheck({ className, label = "Done" }: { className?: string
     return () => cancelAnimationFrame(frame);
   }, []);
   return (
-    <span role="img" aria-label={label} className={cn("inline-grid place-items-center", className)}>
-      <span ref={ref} className="t-success-check" data-state="out">
-        <svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden>
-          <circle cx="22" cy="22" r="21.25" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.5" />
-          <path d="M14.5 22.5l5 5 10-11" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </span>
+    <span
+      ref={ref}
+      aria-hidden
+      data-state="out"
+      className={cn(
+        "t-success-check grid size-14 place-items-center rounded-full bg-live/10 shadow-[inset_0_0_0_0.5px_#6fd0a04d] text-live",
+        className,
+      )}
+    >
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 12.5 9.5 17 19 7" />
+      </svg>
     </span>
   );
 }

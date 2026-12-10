@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { AnimatePresence, LazyMotion, domAnimation, useReducedMotion } from "motion/react";
-import * as m from "motion/react-m";
-import { AuthHeading, AuthShell } from "../../components/auth/auth-shell";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { Link, createFileRoute } from "@tanstack/react-router";
+import { AuthHeading, AuthShell, Steps, delay } from "../../components/auth/auth-shell";
+import { AuthSuccess } from "../../components/auth/auth-success";
 import { linkClass } from "../../components/auth/link";
-import { ArrowLeftIcon, Button, Field, Input, OtpInput, SuccessCheck } from "../../components/ui";
+import { Button, Field, Input, OtpInput } from "../../components/ui";
 import { authClient, describeAuthError } from "../../lib/auth-client";
+import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
 
 export const Route = createFileRoute("/sign-in/code")({
@@ -15,207 +15,195 @@ export const Route = createFileRoute("/sign-in/code")({
   component: SignInCodePage,
 });
 
-const CODE_LENGTH = 6;
 const RESEND_SECONDS = 30;
-/** How long the success check plays before we leave the page. */
-const SUCCESS_HOLD_MS = 1100;
-
 type Step = "email" | "code" | "done";
 
 function SignInCodePage() {
   const search = Route.useSearch();
-  const navigate = useNavigate();
-  const [step, setStepState] = useState<Step>("email");
-  // The page-load entrance plays once; after that StepSwap owns the motion.
-  const [swapped, setSwapped] = useState(false);
-  const setStep = (next: Step) => {
-    setSwapped(true);
-    setStepState(next);
-  };
-  // Hold the redirect from the moment a code is checked, so the success
-  // check plays before we leave (the session can land before step "done").
-  const [verifying, setVerifying] = useState(false);
-  useRedirectIfSignedIn({ enabled: !verifying && step !== "done" });
+  const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState(search.email ?? "");
-
-  const heading: Record<Step, { title: string; sub: ReactNode }> = {
-    email: { title: "Sign in with a code", sub: "We'll email you a 6-digit code. No password needed." },
-    code: {
-      title: "Check your email",
-      sub: (
-        <>
-          Enter the code we sent to <span className="font-medium break-all text-ink">{email.trim()}</span>. It expires in 5
-          minutes.
-        </>
-      ),
-    },
-    done: { title: "You're in", sub: "Taking you to your crew." },
-  };
+  const [busy, setBusy] = useState(false);
+  // Set on every arrival at the code step, so the resend cooldown restarts.
+  const [sentAt, setSentAt] = useState(0);
+  const otpRef = useRef<HTMLInputElement>(null);
+  // Hold the redirect while a code is checked, so the success step plays first.
+  useRedirectIfSignedIn({ enabled: step !== "done" && !busy });
 
   return (
     <AuthShell
       scene={{
-        pill: { lead: "Atlas kept watch", rest: "3 things need you this morning", tone: "attention" },
-        headline: "One crew. Every ask answered.",
-        sub: "Your team and its agents, in one place.",
+        set: "code",
+        pill: { title: "Nothing leaves without a yes", sub: "Atlas asks before it acts for you" },
+        headline: "Sign in without a password.",
+        sub: "A fresh code every time, sent to your inbox.",
       }}
     >
-      <StepSwap stepKey={step}>
-        <div className="flex flex-col gap-(--auth-gap)">
-          <AuthHeading title={heading[step].title} sub={heading[step].sub} enter={!swapped} />
-          {step === "email" ? (
-            <EmailStep email={email} enter={!swapped} onEmailChange={setEmail} onSent={() => setStep("code")} />
-          ) : step === "code" ? (
-            <CodeStep
-              email={email.trim()}
-              onBack={() => setStep("email")}
-              onVerifying={setVerifying}
-              onVerified={() => {
-                setStep("done");
-                window.setTimeout(() => void navigate({ to: "/", replace: true }), SUCCESS_HOLD_MS);
+      <Steps
+        order={["email", "code", "done"] as const}
+        active={step}
+        // Entering the code step puts the cursor in the code: that is the
+        // next thing to do. The code input is described by the step's sub,
+        // so screen readers still hear where the code went.
+        focusTarget={(key) => (key === "code" ? otpRef.current : undefined)}
+      >
+        {(key) =>
+          key === "email" ? (
+            <EmailStep
+              email={email}
+              onEmailChange={setEmail}
+              busy={busy}
+              setBusy={setBusy}
+              onSent={() => {
+                setSentAt(Date.now());
+                setStep("code");
               }}
             />
+          ) : key === "code" ? (
+            <CodeStep
+              otpRef={otpRef}
+              email={email.trim()}
+              active={step === "code"}
+              sentAt={sentAt}
+              busy={busy}
+              setBusy={setBusy}
+              onBack={() => setStep("email")}
+              onVerified={() => setStep("done")}
+            />
           ) : (
-            <div className="grid place-items-center py-6 text-live">
-              <SuccessCheck label="Signed in" />
-            </div>
-          )}
-        </div>
-      </StepSwap>
+            <AuthSuccess ready={step === "done"} title="You’re in" sub="Signed in with your code. Atlas has your workspace ready." />
+          )
+        }
+      </Steps>
     </AuthShell>
-  );
-}
-
-/**
- * Step 1 ↔ step 2 swap (transitions.dev page side-by-side): the new step
- * slides 8px in from its side out of a 3px blur over 250ms; the old one
- * leaves faster (150ms). Reduced motion: a plain cross-fade.
- */
-function StepSwap({ stepKey, children }: { stepKey: Step; children: ReactNode }) {
-  const reduce = useReducedMotion();
-  const x = reduce ? 0 : 8;
-  const blur = reduce ? "blur(0px)" : "blur(3px)";
-  return (
-    <LazyMotion features={domAnimation} strict>
-      <AnimatePresence mode="wait" initial={false}>
-        <m.div
-          key={stepKey}
-          initial={{ opacity: 0, x, filter: blur }}
-          animate={{ opacity: 1, x: 0, filter: "blur(0px)", transition: { duration: 0.25, ease: [0.22, 1, 0.36, 1] } }}
-          exit={{ opacity: 0, x: -x, filter: blur, transition: { duration: 0.15, ease: [0.22, 1, 0.36, 1] } }}
-        >
-          {children}
-        </m.div>
-      </AnimatePresence>
-    </LazyMotion>
   );
 }
 
 function EmailStep({
   email,
-  enter,
   onEmailChange,
+  busy,
+  setBusy,
   onSent,
 }: {
   email: string;
-  enter: boolean;
   onEmailChange: (email: string) => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onSent: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [pending, setPending] = useState(false);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setAttempt((n) => n + 1);
     if (!isEmail(email)) {
       setError(email ? "Enter a valid email address." : "Enter your email.");
       inputRef.current?.focus();
       return;
     }
-    setPending(true);
+    setBusy(true);
     const { error: sendError } = await authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: "sign-in" });
-    setPending(false);
+    setBusy(false);
     if (sendError) {
       setError(describeAuthError(sendError));
       inputRef.current?.focus();
       return;
     }
+    setError(null);
     onSent();
   }
 
   return (
-    <form noValidate onSubmit={onSubmit} className={enter ? "auth-enter flex flex-col gap-(--auth-gap)" : "flex flex-col gap-(--auth-gap)"}
-      style={{ "--i": 2 } as CSSProperties}
-    >
-      <Field label="Email" error={error} errorKey={attempt}>
-        <Input
-          ref={inputRef}
-          type="email"
-          name="email"
-          autoComplete="email"
-          inputMode="email"
-          spellCheck={false}
-          placeholder="you@company.com"
-          autoFocus
-          value={email}
-          onChange={(e) => {
-            onEmailChange(e.target.value);
-            if (error) setError(null);
-          }}
-        />
-      </Field>
-      <Button type="submit" arrow loading={pending} className="mt-1 w-full">
-        Send code
-      </Button>
-      <p className="mt-2 text-center text-[14px] text-ink-muted">
-        Rather use your password?{" "}
+    <>
+      <AuthHeading title="Sign in with a code" sub="We’ll email you a 6-digit code. No password needed." />
+      <form noValidate onSubmit={onSubmit} className="flex flex-col gap-(--auth-gap)">
+        <Field label="Email" error={error} errorKey={attempt} className="enter-rise" style={delay(100)}>
+          <Input
+            ref={inputRef}
+            type="email"
+            name="email"
+            autoComplete="email"
+            inputMode="email"
+            spellCheck={false}
+            placeholder="you@company.com"
+            value={email}
+            onChange={(e) => {
+              onEmailChange(e.target.value);
+              if (error) setError(null);
+            }}
+          />
+        </Field>
+        <Button type="submit" arrow loading={busy} loadingLabel="Sending code" className="enter-rise mt-1 w-full" style={delay(140)}>
+          Send code
+        </Button>
+      </form>
+      <p className="enter-fade mt-1 text-center text-[13.5px]" style={delay(200)}>
         <Link to="/sign-in" className={linkClass}>
-          Sign in
+          Use your password instead
         </Link>
       </p>
-    </form>
+    </>
   );
 }
 
+const textButtonClass =
+  "rounded-[4px] font-medium text-ink outline-none hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50";
+
 function CodeStep({
+  otpRef,
   email,
+  active,
+  sentAt,
+  busy,
+  setBusy,
   onBack,
-  onVerifying,
   onVerified,
 }: {
+  otpRef: RefObject<HTMLInputElement | null>;
   email: string;
+  active: boolean;
+  sentAt: number;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onBack: () => void;
-  onVerifying: (verifying: boolean) => void;
   onVerified: () => void;
 }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [pending, setPending] = useState(false);
   const [resending, setResending] = useState(false);
-  const cooldown = useCountdown(RESEND_SECONDS);
+  const cooldown = useCountdown(RESEND_SECONDS, sentAt);
+
+  // A fresh visit to this step starts clean.
+  useEffect(() => {
+    if (!active) return;
+    setCode("");
+    setError(null);
+  }, [active, sentAt]);
 
   async function verify(value: string) {
-    if (pending) return;
+    if (busy) return;
     setAttempt((n) => n + 1);
-    if (value.length !== CODE_LENGTH) {
+    if (value.length !== 6) {
       setError("Enter all 6 digits.");
+      otpRef.current?.focus();
       return;
     }
-    setPending(true);
-    onVerifying(true);
+    setBusy(true);
     const { error: verifyError } = await authClient.signIn.emailOtp({ email, otp: value });
-    setPending(false);
     if (verifyError) {
-      onVerifying(false);
+      setBusy(false);
       setError(describeAuthError(verifyError));
       setCode("");
+      otpRef.current?.focus();
       return;
     }
+    rememberSignInMethod("code");
     onVerified();
+    setBusy(false);
   }
 
   async function resend() {
@@ -223,60 +211,80 @@ function CodeStep({
     const { error: sendError } = await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
     setResending(false);
     setCode("");
+    setAttempt((n) => n + 1);
     if (sendError) {
-      setAttempt((n) => n + 1);
       setError(describeAuthError(sendError));
       return;
     }
     setError(null);
     cooldown.restart();
+    otpRef.current?.focus();
   }
 
   return (
-    <form
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        void verify(code);
-      }}
-      className="flex flex-col gap-(--auth-gap)"
-    >
-      <Field label="6-digit code" error={error} errorKey={attempt}>
-        <OtpInput
-          autoFocus
-          value={code}
-          onChange={(value) => {
-            setCode(value);
-            if (error) setError(null);
-          }}
-          onComplete={(value) => void verify(value)}
-        />
-      </Field>
-      <Button type="submit" arrow loading={pending} className="mt-1 w-full">
-        Sign in
-      </Button>
-      <div className="flex items-center justify-between gap-3">
-        <Button variant="quiet" size="sm" icon={<ArrowLeftIcon strokeWidth={1.5} aria-hidden />} onClick={onBack}>
-          Use a different email
+    <>
+      <AuthHeading
+        enter={false}
+        title="Check your email"
+        subId="code-sent-to"
+        sub={
+          <>
+            Enter the 6-digit code we sent to <b className="font-medium break-all text-ink">{email}</b>. It works for 5 minutes.
+          </>
+        }
+      />
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void verify(code);
+        }}
+        className="flex flex-col gap-(--auth-gap)"
+      >
+        <Field label="6-digit code" error={error} errorKey={attempt}>
+          <OtpInput
+            ref={otpRef}
+            value={code}
+            onChange={(value) => {
+              setCode(value);
+              if (error) setError(null);
+            }}
+            onComplete={(value) => void verify(value)}
+            describedBy="code-sent-to"
+          />
+        </Field>
+        <Button type="submit" arrow loading={busy} loadingLabel="Checking code" className="mt-1 w-full">
+          Sign in
         </Button>
-        <Button variant="quiet" size="sm" onClick={() => void resend()} disabled={cooldown.seconds > 0} loading={resending}>
+        <div className="flex items-center justify-between gap-3 text-[13.5px] text-ink-secondary">
+          <button type="button" onClick={onBack} className={textButtonClass}>
+            Use a different email
+          </button>
           {cooldown.seconds > 0 ? (
-            <span>
-              Resend in <span className="inline-block min-w-[2ch] text-start tabular-nums">{cooldown.seconds}s</span>
-            </span>
+            <span className="tabular-nums">Resend code in {formatSeconds(cooldown.seconds)}</span>
           ) : (
-            "Resend code"
+            <button type="button" onClick={() => void resend()} disabled={resending} className={textButtonClass}>
+              {resending ? "Sending a new code" : "Resend code"}
+            </button>
           )}
-        </Button>
-      </div>
-    </form>
+        </div>
+      </form>
+    </>
   );
 }
 
-/** Seconds left on a cooldown that starts on mount. */
-function useCountdown(total: number) {
-  const [endsAt, setEndsAt] = useState(() => Date.now() + total * 1000);
+function formatSeconds(total: number) {
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Seconds left on a cooldown that (re)starts whenever `startedAt` changes. */
+function useCountdown(total: number, startedAt: number) {
+  const [endsAt, setEndsAt] = useState(() => startedAt + total * 1000);
   const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setEndsAt(startedAt + total * 1000);
+    setNow(Date.now());
+  }, [startedAt, total]);
   useEffect(() => {
     if (now >= endsAt) return;
     const timer = window.setTimeout(() => setNow(Date.now()), 250);

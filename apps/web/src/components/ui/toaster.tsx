@@ -1,5 +1,5 @@
 import { Toaster as Sonner } from "sonner";
-import { CheckIcon, CloseIcon } from "./icons";
+import { CheckIcon, XIcon } from "./icons";
 
 /**
  * The one app-wide Toaster, mounted in __root.tsx. Headless-ish: `unstyled`
@@ -19,7 +19,7 @@ export function Toaster() {
       closeButton
       icons={{
         success: <CheckIcon aria-hidden className="text-live" />,
-        close: <CloseIcon aria-hidden className="size-3.5" />,
+        close: <XIcon aria-hidden className="size-3.5" />,
       }}
       toastOptions={{
         unstyled: true,

@@ -1,48 +1,65 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { cn } from "../../lib/cn";
+import { pickScene, type SceneSet } from "../../lib/scenes";
 
 export interface AuthSceneProps {
-  /** Glass pill, top right: a live line from the crew. */
-  pill: { lead: ReactNode; rest: ReactNode; tone: "attention" | "live" };
+  /** Which picture set to draw from (lib/scenes.ts). */
+  set: SceneSet;
+  /** Floating glass note, top right: Atlas (the pearl orb) and one line. */
+  pill: { title: ReactNode; sub: ReactNode };
   headline: ReactNode;
   sub: ReactNode;
-  /**
-   * Painted plate to show instead of the CSS sky, e.g. "/scenes/starry.webp".
-   * This is the slot for the owner's starry / sky-nebula plates.
-   */
-  art?: string;
 }
 
 /**
- * The right side of the auth screens: a deep starfield with a faint
- * violet/umber haze, masked into the black form side. Below `lg` it becomes
- * a short band above the form and the pill and headline are dropped.
+ * The right side of the auth screens: a space picture, masked into the black
+ * form side, with a dark veil at the bottom for the headline. Without
+ * VITE_SCENE_BASE_URL the CSS starfield stands in. Hidden under 860px.
  */
-export function AuthScene({ pill, headline, sub, art }: AuthSceneProps) {
+export function AuthScene({ set, pill, headline, sub }: AuthSceneProps) {
+  // Picked after mount: one picture per visit, and server and client agree
+  // on the first render (the starfield), so hydration never mismatches.
+  const [picture, setPicture] = useState<ReturnType<typeof pickScene>>(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => setPicture(pickScene(set)), [set]);
+
   return (
-    <aside className="pointer-events-none absolute inset-x-0 top-0 h-[168px] lg:inset-y-0 lg:right-0 lg:left-auto lg:h-auto lg:w-[60%]">
-      <div className="auth-scene" style={art ? ({ "--scene-art": `url("${art}")` } as CSSProperties) : undefined}>
+    <aside className="absolute inset-y-0 right-0 left-(--auth-scene-inset) max-[860px]:hidden">
+      <div className="auth-scene enter-scene">
         <div className="auth-scene__nebula" />
         <div className="auth-scene__stars" />
-        <div className="auth-scene__art" data-slot="scene-art" />
+        {picture ? (
+          <img
+            src={picture.url}
+            alt={picture.alt}
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            className={cn(
+              "absolute inset-0 size-full object-cover object-[center_58%] transition-opacity duration-700 ease-out",
+              loaded ? "opacity-100" : "opacity-0",
+            )}
+          />
+        ) : null}
         <div className="auth-scene__veil" />
       </div>
 
-      <div className="absolute top-6 right-6 hidden lg:block xl:top-8 xl:right-8">
-        <p className="surface-glass flex items-center gap-2.5 rounded-full py-2 ps-3 pe-4 text-[13px] leading-none text-ink-secondary">
-          <span
-            aria-hidden
-            className={cn("size-1.5 rounded-full", pill.tone === "attention" ? "bg-attention" : "bg-live")}
-          />
-          <span className="font-medium text-ink">{pill.lead}</span>
-          <span aria-hidden className="text-ink-muted">·</span>
-          <span className={pill.tone === "attention" ? "text-attention" : undefined}>{pill.rest}</span>
+      <div
+        className="surface-glass enter-rise absolute top-10 right-10 z-10 flex items-center gap-3 rounded-full py-2 ps-2 pe-5"
+        style={{ "--d": "300ms" } as CSSProperties}
+      >
+        <span aria-hidden className="size-11 shrink-0 rounded-full bg-(image:--orb-atlas) shadow-orb" />
+        <p className="flex flex-col text-[14px] leading-[1.35]">
+          <b className="font-semibold text-ink-strong">{pill.title}</b>
+          <span className="text-[13px] text-ink-secondary">{pill.sub}</span>
         </p>
       </div>
 
-      <div className="absolute right-10 bottom-12 hidden max-w-[440px] text-right lg:block xl:right-14 xl:bottom-14">
-        <p className="text-[32px] leading-[1.12] font-medium tracking-[-0.035em] text-balance text-ink">{headline}</p>
-        <p className="mt-3 text-[15.5px] leading-normal text-pretty text-ink-secondary">{sub}</p>
+      <div
+        className="enter-rise absolute right-14 bottom-12 z-10 flex max-w-[460px] flex-col items-end gap-1.5 text-end"
+        style={{ "--d": "380ms" } as CSSProperties}
+      >
+        <p className="text-[32px] leading-[1.15] font-medium tracking-[-0.03em] text-balance text-ink-strong">{headline}</p>
+        <p className="text-[15px] text-pretty text-ink-on-scene">{sub}</p>
       </div>
     </aside>
   );
