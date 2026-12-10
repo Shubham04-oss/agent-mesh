@@ -73,7 +73,10 @@ export class LocalComputerDriver implements ComputerDriver {
   readonly name: LocalDriverKind;
   private readonly homes = new Map<string, string>();
 
-  constructor(kind: LocalDriverKind) {
+  constructor(
+    kind: LocalDriverKind,
+    private readonly proxyPort: number,
+  ) {
     this.name = kind;
   }
 
@@ -176,6 +179,7 @@ export class LocalComputerDriver implements ComputerDriver {
     const manifest = createDefaultAgentHomeManifest({
       agentId,
       displayName: `Agent ${agentId}`,
+      composioProxyUrl: `http://127.0.0.1:${this.proxyPort}/composio/mcp`,
     });
 
     await this.writeIfMissing(

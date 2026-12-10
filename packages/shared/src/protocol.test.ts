@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  AgentMcpManifestSchema,
   ChatMessageRecordSchema,
   MAX_DELEGATION_HOP_DEPTH,
   MemoryBoundarySchema,
@@ -59,13 +60,16 @@ describe("@agent-mesh/shared", () => {
     const manifest = createDefaultAgentHomeManifest({
       agentId: "agent_alice",
       displayName: "Alice Personal Agent",
-      composioMcpUrl: "https://mcp.composio.dev/router/demo",
+      composioProxyUrl: "http://127.0.0.1:4790/composio/mcp",
     });
 
     expect(manifest.agentMarkdown).toContain("Alice Personal Agent");
     expect(manifest.mcpConfig.mcpServers["agent-mesh-network"]).toBeDefined();
-    expect(manifest.mcpConfig.mcpServers["composio-router"]?.url).toBe(
-      "https://mcp.composio.dev/router/demo",
-    );
+    expect(manifest.mcpConfig.mcpServers["composio-router"]).toEqual({
+      type: "http",
+      url: "http://127.0.0.1:4790/composio/mcp",
+      headers: { Authorization: "Bearer ${AGENT_MESH_SANDBOX_TOKEN}" },
+    });
+    expect(AgentMcpManifestSchema.parse(manifest.mcpConfig)).toEqual(manifest.mcpConfig);
   });
 });

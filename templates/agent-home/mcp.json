@@ -6,6 +6,13 @@
       "env": {
         "AGENT_MESH_DAEMON_URL": "http://127.0.0.1:4789"
       }
+    },
+    "composio-router": {
+      "type": "http",
+      "url": "http://127.0.0.1:4790/composio/mcp",
+      "headers": {
+        "Authorization": "Bearer ${AGENT_MESH_SANDBOX_TOKEN}"
+      }
     }
   }
 }

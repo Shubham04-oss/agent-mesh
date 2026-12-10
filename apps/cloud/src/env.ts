@@ -5,8 +5,12 @@ export interface TriggerQueueMessage {
   source: "composio" | "routine" | "aws_eventbridge" | "manual";
   organizationId: string;
   targetAgentId: string;
+  routineId?: string;
   eventType: string;
+  toolkitSlug?: string;
   payload: Record<string, unknown>;
+  // Stable across producer retries (e.g. composio_<webhook-id>); dedupes in AgentActorDO.
+  idempotencyKey?: string;
   receivedAt: number;
 }
 
@@ -28,6 +32,8 @@ export interface Env {
   CF_AI_GATEWAY_ID: string;
   CF_AIG_TOKEN?: string;
   ANTHROPIC_API_KEY?: string;
+  /** Anthropic model id for the cloud Mastra agent, as routed by the AI Gateway (default claude-sonnet-5-5). */
+  CLOUD_AGENT_MODEL?: string;
 
   // Composio (External SaaS Tools + Triggers)
   COMPOSIO_API_KEY?: string;

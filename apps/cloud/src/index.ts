@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { z } from "zod";
+import { ComposioWebhookPayloadError, type IncomingTriggerPayload } from "@composio/core";
 import { schema } from "@agent-mesh/db";
 import {
   OfflinePolicySchema,
@@ -8,10 +10,10 @@ import {
 } from "@agent-mesh/shared";
 import { createAuth, withDb } from "./auth.js";
 import {
-  buildComposioMcpRouterUrl,
-  enqueueComposioTrigger,
-  verifyComposioWebhook,
-  type ComposioTriggerPayload,
+  buildTriggerQueueMessage,
+  composioClientErrorStatus,
+  createComposio,
+  resolveAgentSession,
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
@@ -266,7 +268,7 @@ app.post("/api/agents/:agentId/threads/:threadId/archive", async (c) => {
 // Dispatch a task to an agent (online local BYOS daemon or offline durable inbox)
 app.post("/api/agents/:agentId/tasks", async (c) => {
   const agentId = c.req.param("agentId");
-  const body = await c.req.json();
+  const body = await c.req.json<Record<string, unknown>>();
   // API callers start a fresh root task; peer provenance is only set by AgentActorDO.
   const parsed = TaskDispatchFrameSchema.safeParse({
     ...body,
@@ -275,11 +277,11 @@ app.post("/api/agents/:agentId/tasks", async (c) => {
     fromAgentId: null,
     parentTaskId: undefined,
     hopDepth: 0,
-    rootTaskId: body?.taskId,
+    rootTaskId: typeof body.taskId === "string" ? body.taskId : undefined,
   });
 
   if (!parsed.success) {
-    return c.json({ error: parsed.error.flatten() }, 400);
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
 
   const actorId = c.env.AGENT_ACTOR.idFromName(agentId);
@@ -300,7 +302,7 @@ const TriggerRoutineSchema = z.object({
 app.post("/api/routines/trigger", async (c) => {
   const parsed = TriggerRoutineSchema.safeParse(await c.req.json());
   if (!parsed.success) {
-    return c.json({ error: parsed.error.flatten() }, 400);
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
 
   const organizationId = c.get("organizationId");
@@ -331,26 +333,196 @@ app.post("/api/system-agent/chat", async (c) => {
   return c.json({ output: response.text });
 });
 
-// Composio External SaaS Tool Router URL + Inbound Webhook Triggers
-app.get("/api/composio/:entityId/mcp-url", (c) => {
-  const entityId = c.req.param("entityId");
-  return c.json({ mcpUrl: buildComposioMcpRouterUrl(entityId) });
+// Composio: account connection + trigger management (session auth + agent-org middleware above)
+
+const ComposioConnectSchema = z.object({
+  toolkit: z.string().min(1),
+  callbackUrl: z.url().optional(),
 });
 
+app.post("/api/agents/:agentId/composio/connect", async (c) => {
+  const parsed = ComposioConnectSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
+  }
+  const { toolkit, callbackUrl } = parsed.data;
+  // OAuth returns the user to callbackUrl, so only our own web origins are allowed (no open redirect).
+  if (callbackUrl && !parseOrigins(c.env.WEB_ORIGIN).includes(new URL(callbackUrl).origin)) {
+    return c.json({ error: "callbackUrl must be on an allowed web origin (WEB_ORIGIN)" }, 400);
+  }
+  const composio = createComposio(c.env);
+  if (!composio) {
+    return c.json({ error: "Composio is not configured" }, 503);
+  }
+  try {
+    const session = await resolveAgentSession(c.env, composio, c.req.param("agentId"));
+    const request = await session.authorize(toolkit, { callbackUrl });
+    return c.json({ redirectUrl: request.redirectUrl, connectedAccountId: request.id });
+  } catch (err) {
+    const status = composioClientErrorStatus(err);
+    if (!status) throw err;
+    return c.json({ error: (err as Error).message }, status);
+  }
+});
+
+const ComposioTriggerSchema = z.object({
+  triggerSlug: z.string().min(1),
+  triggerConfig: z.record(z.string(), z.unknown()).optional(),
+});
+
+app.post("/api/agents/:agentId/composio/triggers", async (c) => {
+  const parsed = ComposioTriggerSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: z.flattenError(parsed.error) }, 400);
+  }
+  const composio = createComposio(c.env);
+  if (!composio) {
+    return c.json({ error: "Composio is not configured" }, 503);
+  }
+  const agentId = c.req.param("agentId");
+  const organizationId = c.get("organizationId")!; // agent-scoped middleware rejects null
+  const { triggerSlug, triggerConfig } = parsed.data;
+  let triggerId: string;
+  try {
+    ({ triggerId } = await composio.triggers.create(agentId, triggerSlug, { triggerConfig }));
+  } catch (err) {
+    const status = composioClientErrorStatus(err);
+    if (!status) throw err;
+    return c.json({ error: (err as Error).message }, status);
+  }
+  const [row] = await withDb(c.env, (db) =>
+    db
+      .insert(schema.triggerSubscriptions)
+      .values({
+        id: crypto.randomUUID(),
+        organizationId,
+        targetAgentId: agentId,
+        externalTriggerId: triggerId,
+        triggerType: triggerSlug,
+        filterConfig: triggerConfig ?? null,
+      })
+      // Composio upserts trigger instances, so re-creating one returns the same triggerId.
+      .onConflictDoUpdate({
+        target: schema.triggerSubscriptions.externalTriggerId,
+        set: { enabled: true, filterConfig: triggerConfig ?? null },
+      })
+      .returning({ id: schema.triggerSubscriptions.id }),
+  );
+  return c.json({ id: row!.id, triggerId }, 201);
+});
+
+// Composio inbound trigger webhooks (signed; routed only via trigger_subscriptions)
+const COMPOSIO_WEBHOOK_MAX_BYTES = 1024 * 1024;
+
 app.post("/api/composio/webhooks", async (c) => {
-  const rawBody = await c.req.text();
-  if (!(await verifyComposioWebhook(c.env.COMPOSIO_WEBHOOK_SECRET, c.req.raw.headers, rawBody))) {
+  const composio = createComposio(c.env);
+  if (!composio) {
+    return c.json({ error: "Composio is not configured" }, 503);
+  }
+  if (!c.env.COMPOSIO_WEBHOOK_SECRET) {
     return c.json({ error: "Invalid webhook signature" }, 401);
   }
-  let payload: ComposioTriggerPayload;
+  let event: IncomingTriggerPayload;
   try {
-    payload = JSON.parse(rawBody) as ComposioTriggerPayload;
-  } catch {
-    return c.json({ error: "Invalid JSON" }, 400);
+    ({ payload: event } = await composio.triggers.parse(c.req.raw, {
+      verifySecret: c.env.COMPOSIO_WEBHOOK_SECRET,
+      maxBodyBytes: COMPOSIO_WEBHOOK_MAX_BYTES,
+    }));
+  } catch (err) {
+    // Size/JSON/shape errors -> 400; anything else (headers, signature, stale timestamp) fails closed.
+    return err instanceof ComposioWebhookPayloadError
+      ? c.json({ error: "Invalid webhook payload" }, 400)
+      : c.json({ error: "Invalid webhook signature" }, 401);
   }
-  const queued = await enqueueComposioTrigger(c.env, payload);
-  return c.json({ accepted: true, queued }, 202);
+
+  const subscription = await withDb(c.env, async (db) => {
+    const sub = await db.query.triggerSubscriptions.findFirst({
+      columns: { organizationId: true, targetAgentId: true, routineId: true },
+      where: (t, { and, eq, or }) =>
+        and(
+          eq(t.enabled, true),
+          or(eq(t.externalTriggerId, event.metadata.id), eq(t.externalTriggerId, event.metadata.uuid)),
+        ),
+    });
+    if (!sub) return undefined;
+    const agent = await db.query.agents.findFirst({
+      columns: { organizationId: true },
+      where: (a, { eq }) => eq(a.id, sub.targetAgentId),
+    });
+    return agent?.organizationId === sub.organizationId ? sub : undefined;
+  });
+  if (!subscription) {
+    return c.json({ accepted: false }, 202);
+  }
+
+  // parse() with verifySecret guarantees the webhook-id header is present.
+  await c.env.TRIGGERS_QUEUE.send(
+    buildTriggerQueueMessage(subscription, event, c.req.header("webhook-id")!),
+  );
+  return c.json({ accepted: true }, 202);
 });
+
+// Composio MCP proxy for local daemons: the project API key (session.mcp.headers) is added
+// here and never reaches daemons or agent VMs. Outside /api, so daemon-token auth only.
+const composioMcpCache = new Map<string, { url: string; headers: Record<string, string> }>();
+const COMPOSIO_MCP_CACHE_MAX = 500;
+const MCP_MAX_BODY_BYTES = 4 * 1024 * 1024;
+const MCP_FORWARD_HEADERS = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"];
+
+app.all(
+  "/mcp/composio/:agentId",
+  bodyLimit({
+    maxSize: MCP_MAX_BODY_BYTES,
+    onError: (c) => c.json({ error: "Payload too large" }, 413),
+  }),
+  async (c) => {
+  const agentId = c.req.param("agentId");
+  const token = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const agentOrgId = await getAgentOrgId(c.env, agentId);
+  if (!agentOrgId || !(await isValidDaemonToken(c.env, token, agentOrgId))) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const composio = createComposio(c.env);
+  if (!composio) {
+    return c.json({ error: "Composio is not configured" }, 503);
+  }
+
+  const method = c.req.method;
+  const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
+  const send = async (forceNew: boolean) => {
+    let mcp = forceNew ? undefined : composioMcpCache.get(agentId);
+    if (!mcp) {
+      const session = await resolveAgentSession(c.env, composio, agentId, forceNew);
+      mcp = { url: session.mcp.url, headers: session.mcp.headers ?? {} };
+      composioMcpCache.set(agentId, mcp);
+      // Map iterates in insertion order, so the first key is the oldest.
+      if (composioMcpCache.size > COMPOSIO_MCP_CACHE_MAX) {
+        composioMcpCache.delete(composioMcpCache.keys().next().value!);
+      }
+    }
+    const headers = new Headers(mcp.headers);
+    for (const name of MCP_FORWARD_HEADERS) {
+      const value = c.req.header(name);
+      if (value) headers.set(name, value);
+    }
+    return fetch(mcp.url, { method, headers, body });
+  };
+
+  let upstream = await send(false);
+  // 404 on a request with mcp-session-id is MCP's "re-initialize" signal: pass it through.
+  // Otherwise it means the stored Composio session is gone: replace it and retry once.
+  if (upstream.status === 404 && !c.req.header("mcp-session-id")) {
+    composioMcpCache.delete(agentId);
+    upstream = await send(true);
+  }
+  const headers = new Headers(upstream.headers);
+  for (const name of ["content-encoding", "content-length", "set-cookie"]) headers.delete(name);
+  return new Response(upstream.body, { status: upstream.status, headers });
+  },
+);
 
 export { AgentActorDO, AgentRoutineWorkflow };
 
@@ -365,14 +537,16 @@ export default {
       const event = message.body;
       const actorId = env.AGENT_ACTOR.idFromName(event.targetAgentId);
       const stub = env.AGENT_ACTOR.get(actorId);
+      // Producer key (e.g. composio_<webhook-id>) survives webhook retries; taskId derives from it.
+      const idempotencyKey = event.idempotencyKey ?? `queue_${message.id}`;
 
       await stub.dispatchTask({
         type: "task.dispatch",
-        taskId: `trig_${event.receivedAt}_${message.id}`,
+        taskId: `trig_${idempotencyKey}`,
         threadId: `trig_thread_${event.targetAgentId}`,
         agentId: event.targetAgentId,
         hopDepth: 0,
-        idempotencyKey: `queue_${message.id}`,
+        idempotencyKey,
         prompt: `[Trigger ${event.source}:${event.eventType}]\n${JSON.stringify(event.payload, null, 2)}`,
         provider: "claude",
       });

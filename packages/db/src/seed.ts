@@ -156,6 +156,19 @@ async function seed() {
       })
       .onConflictDoNothing();
 
+    // Composio trigger instance routed to agent-alice (the e2e suite signs a V3 webhook for it).
+    await db
+      .insert(schema.triggerSubscriptions)
+      .values({
+        id: "tsub-demo-linear-assigned",
+        organizationId: "org-demo",
+        targetAgentId: "agent-alice",
+        externalTriggerId: "ti_demo_linear_assigned",
+        triggerType: "LINEAR_ISSUE_ASSIGNED_TRIGGER",
+        enabled: true,
+      })
+      .onConflictDoNothing();
+
     console.log("[seed] done! Seeded org-demo with agent-alice <-> agent-bob + agent-system-triage.");
   } finally {
     await db.$client.end();

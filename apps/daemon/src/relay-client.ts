@@ -156,7 +156,8 @@ export class CloudRelayClient {
         model: task.model,
         mcpConfigPath: path.join(homeDir, AGENT_HOME_PATHS.mcpConfigFile),
         // The cloud only accepts peer asks that name a task it dispatched to this agent.
-        extraEnv: { AGENT_MESH_CURRENT_TASK_ID: task.taskId },
+        // The sbx token is also expanded by the CLI into the composio-router MCP Authorization header.
+        extraEnv: { AGENT_MESH_CURRENT_TASK_ID: task.taskId, AGENT_MESH_SANDBOX_TOKEN: sessionToken },
         supervised: this.driver.name === "local-dev",
         proxy: {
           proxyBaseUrl: `http://127.0.0.1:${this.config.proxyPort}`,

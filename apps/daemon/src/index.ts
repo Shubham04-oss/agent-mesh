@@ -9,7 +9,7 @@ import { CloudRelayClient } from "./relay-client.js";
 
 async function main() {
   const config = loadDaemonConfig();
-  const driver = new LocalComputerDriver(config.driver);
+  const driver = new LocalComputerDriver(config.driver, config.proxyPort);
   const proxy = new ByosCredentialProxy();
 
   await driver.ensure({
@@ -26,6 +26,9 @@ async function main() {
     anthropicOAuthToken: process.env.ANTHROPIC_OAUTH_TOKEN,
     openaiApiKey: process.env.OPENAI_API_KEY,
     geminiApiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    // ws:// -> http://, wss:// -> https://
+    cloudBaseUrl: config.cloudRelayUrl.replace(/^ws/, "http").replace(/\/$/, ""),
+    daemonDeviceToken: config.deviceToken,
   }));
 
   serve({

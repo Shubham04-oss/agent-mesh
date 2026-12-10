@@ -1,60 +1,73 @@
-import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { buildComposioMcpRouterUrl, verifyComposioWebhook } from "./index.js";
+import { ValidationError, type IncomingTriggerPayload } from "@composio/core";
+import { buildTriggerQueueMessage, composioClientErrorStatus } from "./index.js";
 
-describe("composio integration helpers", () => {
-  it("builds a properly encoded per-user Composio MCP router URL", () => {
-    expect(buildComposioMcpRouterUrl("user_alice@acme.io")).toBe(
-      "https://mcp.composio.dev/router/user_alice%40acme.io",
+const event: IncomingTriggerPayload = {
+  id: "ti_nano",
+  uuid: "ti-uuid",
+  triggerSlug: "GITHUB_COMMIT_EVENT",
+  toolkitSlug: "GITHUB",
+  userId: "agent-attacker-chosen",
+  payload: { sha: "abc" },
+  originalPayload: { sha: "abc" },
+  metadata: {
+    id: "ti_nano",
+    uuid: "ti-uuid",
+    toolkitSlug: "GITHUB",
+    triggerSlug: "GITHUB_COMMIT_EVENT",
+    triggerConfig: {},
+    connectedAccount: {
+      id: "ca_1",
+      uuid: "ca-uuid",
+      authConfigId: "",
+      authConfigUUID: "",
+      userId: "agent-attacker-chosen",
+      status: "ACTIVE",
+    },
+  },
+};
+
+describe("buildTriggerQueueMessage", () => {
+  it("routes from the subscription row, never from the payload", () => {
+    const msg = buildTriggerQueueMessage(
+      { organizationId: "org_1", targetAgentId: "agent_1", routineId: "rt_1" },
+      event,
+      "msg_123",
+      42,
     );
+    expect(msg).toEqual({
+      source: "composio",
+      organizationId: "org_1",
+      targetAgentId: "agent_1",
+      routineId: "rt_1",
+      eventType: "GITHUB_COMMIT_EVENT",
+      toolkitSlug: "GITHUB",
+      payload: { sha: "abc" },
+      idempotencyKey: "composio_msg_123",
+      receivedAt: 42,
+    });
+  });
+
+  it("defaults a missing payload to {} and omits a null routineId", () => {
+    const msg = buildTriggerQueueMessage(
+      { organizationId: "org_1", targetAgentId: "agent_1", routineId: null },
+      { ...event, payload: undefined },
+      "msg_9",
+    );
+    expect(msg.payload).toEqual({});
+    expect(msg).not.toHaveProperty("routineId");
+    expect(msg.idempotencyKey).toBe("composio_msg_9");
   });
 });
 
-describe("verifyComposioWebhook", () => {
-  const secret = "test-secret";
-  const body = JSON.stringify({ triggerName: "GITHUB_PUSH", data: { a: 1 } });
-  const now = 1_700_000_000;
-
-  function sign(id: string, ts: number, raw: string, key: string | Buffer = secret) {
-    const sig = createHmac("sha256", key).update(`${id}.${ts}.${raw}`).digest("base64");
-    return new Headers({
-      "webhook-id": id,
-      "webhook-timestamp": String(ts),
-      "webhook-signature": `v1,${sig}`,
-    });
-  }
-
-  it("accepts a valid signature", async () => {
-    expect(await verifyComposioWebhook(secret, sign("msg_1", now, body), body, now)).toBe(true);
-  });
-
-  it("accepts whsec_ base64 secrets", async () => {
-    const raw = Buffer.from("raw-key-bytes");
-    const whsec = `whsec_${raw.toString("base64")}`;
-    expect(await verifyComposioWebhook(whsec, sign("msg_1", now, body, raw), body, now)).toBe(true);
-  });
-
-  it("fails closed on a malformed whsec_ secret", async () => {
-    expect(await verifyComposioWebhook("whsec_!!not-base64!!", sign("msg_1", now, body), body, now)).toBe(false);
-  });
-
-  it("rejects a tampered body", async () => {
-    const headers = sign("msg_1", now, body);
-    expect(await verifyComposioWebhook(secret, headers, body + " ", now)).toBe(false);
-  });
-
-  it("rejects a wrong secret", async () => {
-    const headers = sign("msg_1", now, body, "other");
-    expect(await verifyComposioWebhook(secret, headers, body, now)).toBe(false);
-  });
-
-  it("rejects stale timestamps", async () => {
-    const headers = sign("msg_1", now - 301, body);
-    expect(await verifyComposioWebhook(secret, headers, body, now)).toBe(false);
-  });
-
-  it("fails closed when secret or headers are missing", async () => {
-    expect(await verifyComposioWebhook(undefined, sign("msg_1", now, body), body, now)).toBe(false);
-    expect(await verifyComposioWebhook(secret, new Headers(), body, now)).toBe(false);
+describe("composioClientErrorStatus", () => {
+  it("maps Composio input rejections to client errors and leaves server-side failures alone", () => {
+    expect(composioClientErrorStatus(new ValidationError("bad input"))).toBe(400);
+    expect(composioClientErrorStatus({ statusCode: 404 })).toBe(422); // unknown toolkit / trigger slug
+    expect(composioClientErrorStatus({ status: 400 })).toBe(422); // raw API client error
+    for (const code of [401, 403, 429, 500]) {
+      expect(composioClientErrorStatus({ statusCode: code })).toBeUndefined(); // our key/quota/their outage
+    }
+    expect(composioClientErrorStatus(new Error("Network connection failed"))).toBeUndefined();
   });
 });

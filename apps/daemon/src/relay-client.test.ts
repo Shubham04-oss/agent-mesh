@@ -47,6 +47,7 @@ describe("CloudRelayClient", () => {
     expect(client.currentTaskFor("agent-a")).toBe("task-1");
     expect(client.currentTaskFor("agent-b")).toBeUndefined();
     expect(execs[0]?.env?.AGENT_MESH_CURRENT_TASK_ID).toBe("task-1");
+    expect(execs[0]?.env?.AGENT_MESH_SANDBOX_TOKEN?.startsWith("sbx_")).toBe(true);
 
     await handle(task); // redelivered while running: ignored
     finish();
