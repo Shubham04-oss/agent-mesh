@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { avatarOf, type AvatarId } from "../lib/onboarding";
-import { auth, describeAuthError } from "../lib/auth-client";
+import { auth, describeAuthError, devSignIn } from "../lib/auth-client";
 import type {
   AgentRuntimeType,
   ChatMessageRecord,
@@ -283,24 +283,11 @@ function PlaygroundPage() {
     setAuthMsg("Signing into your central personal agent...");
     try {
       const email = "alice@acme.local";
-      const password = "playground-password-123";
 
-      let { data, error } = await auth.signInWithPassword({ email, password });
-      if (error?.code === "invalid_credentials") {
-        // First run: create the dev account. Verification may still be needed.
-        const signUp = await auth.signUp({ name: "Alice Founder", email, password });
-        if (signUp.error) {
-          setAuthMsg(`Auth failed: ${describeAuthError(signUp.error)}`);
-          return;
-        }
-        ({ data, error } = await auth.signInWithPassword({ email, password }));
-      }
+      // Development-only sign-in (no WorkOS); 404 on any other environment.
+      const { error } = await devSignIn({ email, name: "Alice Founder" });
       if (error) {
-        setAuthMsg(`Auth failed: ${describeAuthError(error)}`);
-        return;
-      }
-      if (data?.status === "verify_email") {
-        setAuthMsg(`Verify ${email} first: open /sign-in and enter the emailed code.`);
+        setAuthMsg(`Dev sign-in failed: ${describeAuthError(error)}`);
         return;
       }
 
@@ -308,6 +295,7 @@ function PlaygroundPage() {
         method: "POST",
         credentials: "include",
       });
+      await auth.setActiveOrganization("org-demo");
 
       setAuthUser(email);
       setAuthMsg(`Signed in as ${email} (Acme AI · org-demo)`);

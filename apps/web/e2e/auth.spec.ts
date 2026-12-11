@@ -76,6 +76,20 @@ test.describe("sign in with a password", () => {
     await expect(page.getByRole("button", { name: "Sign in" })).not.toHaveAttribute("aria-busy", "true");
   });
 
+  test("a WorkOS failure (500 server_error) shows the calm retry message and frees the button", async ({ page }) => {
+    await mockApi(page, { accounts: [ADA] });
+    await page.route("**/api/auth/sign-in/password", (route) =>
+      route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "server_error", message: "WorkOS failed" } }) }),
+    );
+    await open(page, "/sign-in");
+    await page.getByLabel("Email").fill(ADA);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Something went wrong on our side. Try again in a moment.")).toBeVisible();
+    await expect(page.getByText("WorkOS failed")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign in" })).not.toHaveAttribute("aria-busy", "true");
+  });
+
   test("an unverified account goes to the code step and verifies with email + code only", async ({ page }) => {
     const api = await mockApi(page, { unverified: [ADA], onboarded: [ADA] });
     await open(page, "/sign-in");

@@ -29,7 +29,7 @@ export default defineConfig({
     { name: "phone", use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
   ],
   webServer: {
-    command: `pnpm exec vite dev --port ${PORT} --strictPort`,
+    command: `pnpm exec vite dev --port ${PORT} --strictPort --bypass-lock`,
     url: `http://localhost:${PORT}/sign-in`,
     reuseExistingServer: true,
     timeout: 120_000,

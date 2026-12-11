@@ -45,6 +45,7 @@ export type AuthErrorCode =
   | "weak_password"
   | "invalid_email"
   | "not_configured"
+  | "server_error"
   | "google_failed"
   | "network_error"
   | (string & {});
@@ -112,12 +113,37 @@ export const auth = {
   verifyCode: (input: { email: string; code: string }) => request<SignedIn>("POST", "/code/verify", input),
   forgotPassword: (email: string) => request<{ status: "sent" }>("POST", "/password/forgot", { email }),
   resetPassword: (input: { token: string; password: string }) => request<SignedIn>("POST", "/password/reset", input),
+  /** Switches the session's active organization (the caller must be a member). */
+  setActiveOrganization: async (organizationId: string) => {
+    const result = await request<{ status: "ok"; organizationId: string }>("POST", "/organization/set-active", { organizationId });
+    if (!result.error) await refreshSession();
+    return result;
+  },
   signOut: async () => {
     const result = await request<{ status: "signed_out" }>("POST", "/sign-out");
     if (!result.error) setSession(null);
     return result;
   },
 };
+
+/**
+ * Development only (the worker's ENVIRONMENT is exactly "development"): sign
+ * in as any email without WorkOS. 404 everywhere else.
+ */
+export async function devSignIn(input: { email: string; name?: string }): Promise<AuthResult<SignedIn>> {
+  const result = await authCall<SignedIn>(async () => {
+    const res = await fetch("/api/dev/sign-in", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const json = (await res.json().catch(() => null)) as { error?: Partial<AuthError> } | null;
+    return res.ok ? { data: json as SignedIn, error: null } : { data: null, error: { status: res.status, ...json?.error } };
+  });
+  if (!result.error) await refreshSession();
+  return result;
+}
 
 /** Google is a full-page redirect flow; it comes back to `returnPath`, or to /sign-in?error=google_failed. */
 export function googleSignInUrl(returnPath = "/"): string {
@@ -186,6 +212,8 @@ export function describeAuthError(error: AuthError | null | undefined): string {
       return "We couldn’t reach oryxa. Check your connection, then try again.";
     case "not_configured":
       return "Sign-in isn’t set up on this server yet.";
+    case "server_error":
+      return "Something went wrong on our side. Try again in a moment.";
   }
   if (error.status === 429) return error.retryAfter ? `Too many tries. Try again in ${formatWait(error.retryAfter)}.` : "Too many tries. Wait a minute, then try again.";
   if (error.status === 503) return "Sign-in isn’t set up on this server yet.";

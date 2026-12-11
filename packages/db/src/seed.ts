@@ -56,6 +56,8 @@ async function seed() {
           runtimeType: "cloudflare_mastra",
           defaultProvider: "mastra",
           r2HomePrefix: "agents/agent-alice/home/",
+          // Seeded playground agents count as onboarded; /welcome is for new accounts.
+          onboardedAt: new Date(),
         },
         {
           id: "agent-bob",
@@ -67,6 +69,7 @@ async function seed() {
           runtimeType: "cloudflare_mastra",
           defaultProvider: "mastra",
           r2HomePrefix: "agents/agent-bob/home/",
+          onboardedAt: new Date(),
         },
         {
           id: "agent-system-triage",
