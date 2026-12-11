@@ -97,8 +97,10 @@ async function run() {
   console.log("   ✓ /health OK, unauthenticated /api/agents rejected (401)");
 
   console.log("2. Signing in via Better Auth + joining seeded Acme AI (org-demo)...");
-  const email = "e2e-alice@acme.local";
-  const password = "e2e-playground-password-123";
+  // The seeded alice@acme.local (same password as the web dev quick sign-in) claims the seeded
+  // personal agent-alice via /api/me/agent below; personal agents are owner-only.
+  const email = "alice@acme.local";
+  const password = "playground-password-123";
 
   let authRes = await authedFetch("/api/auth/sign-in/email", {
     method: "POST",
@@ -123,6 +125,10 @@ async function run() {
     body: JSON.stringify({ organizationId: "org-demo" }),
   });
   assert.equal(activeRes.ok, true, `set-active failed: ${await activeRes.text()}`);
+
+  const claimRes = await authedFetch("/api/me/agent");
+  assert.equal(claimRes.status, 200, `claiming agent-alice failed: ${await claimRes.clone().text()}`);
+  assert.equal(((await claimRes.json()) as { agent: { id: string } }).agent.id, "agent-alice");
 
   const fleetRes = await authedFetch("/api/agents");
   assert.equal(fleetRes.status, 200);

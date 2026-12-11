@@ -15,6 +15,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    # Postgres for apps/cloud integration tests (src/integration.test.ts).
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: agent_mesh_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d agent_mesh_test"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,8 +60,10 @@ jobs:
       - name: Typecheck workspace
         run: pnpm typecheck
 
-      - name: Run unit tests
+      - name: Run unit and integration tests
         run: pnpm test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/agent_mesh_test
 
       - name: Build web app
         run: pnpm --filter @agent-mesh/web build
