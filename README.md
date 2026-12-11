@@ -1,7 +1,7 @@
 # Agent Mesh
 
 An interconnected, always-on network of personal & team AI agents combining:
-- **Cloudflare-first Cloud Core (`apps/cloud`):** Hono + **Better Auth** (Orgs/Teams + OIDC/WorkOS-ready) + **Mastra** (cloud system/template agents via Cloudflare AI Gateway) + **Durable Objects** (`AgentActorDO` with Hibernatable WebSockets & `DO Alarms`) + **Cloudflare Workflows** (durable routines & `waitForEvent` peer handoffs) + **Queues** (**Composio** triggers) + **R2** (synced `/home/agent` storage).
+- **Cloudflare-first Cloud Core (`apps/cloud`):** Hono + **WorkOS** (headless User Management: password, email codes, Google; orgs mirrored in Postgres) + **Mastra** (cloud system/template agents via Cloudflare AI Gateway) + **Durable Objects** (`AgentActorDO` with Hibernatable WebSockets & `DO Alarms`) + **Cloudflare Workflows** (durable routines & `waitForEvent` peer handoffs) + **Queues** (**Composio** triggers) + **R2** (synced `/home/agent` storage).
 - **AWS Backbone (`packages/db`):** RDS/Aurora Postgres (Drizzle ORM, pooled via Cloudflare Hyperdrive) + Amazon Bedrock (Claude inference via CF AI Gateway) + optional AWS EventBridge for heavy AWS-side compute.
 - **Local BYOS Agent PCs (`apps/daemon` + `packages/providers` + `packages/network-mcp`):** Per-agent Eve-style `/home/agent` workspace inside a pluggable `ComputerDriver` (`local-dev`, `apple-container` microVM, `podman`, and Phase 3 Cloud VMs), driving official CLIs (`claude`, `codex`, `gemini`) through a host-side BYOS credential proxy.
 
@@ -9,12 +9,12 @@ An interconnected, always-on network of personal & team AI agents combining:
 
 ```text
 apps/
-  cloud/           Cloudflare Workers: Hono, Better Auth, Mastra, AgentActorDO, Workflows, Queues, Composio
+  cloud/           Cloudflare Workers: Hono, WorkOS auth, Mastra, AgentActorDO, Workflows, Queues, Composio
   daemon/          Local BYOS daemon: outbound WS relay, host credential proxy, ComputerDriver
   web/             TanStack Start + Cloudflare Workers control-plane dashboard
 packages/
   shared/          Canonical Zod protocol frames, Eve-style /home/agent manifest, ComputerDriver interface
-  db/              Drizzle ORM Postgres schema (Better Auth + agents, agent_grants, routines, tasks, approvals)
+  db/              Drizzle ORM Postgres schema (WorkOS user/org mirrors + agents, agent_grants, routines, tasks, approvals)
   providers/       T3 Code-inspired BYOS CLI adapters (Claude Code stream-json, Codex JSON, Gemini CLI)
   network-mcp/     Local MCP server exposing teammate network tools to every CLI inside the VM
 templates/
@@ -25,7 +25,7 @@ templates/
 
 ```bash
 cp .env.example .env
-cp .env.example apps/cloud/.dev.vars   # read by `wrangler dev`; keeps ENVIRONMENT=development locally
+cp apps/cloud/.dev.vars.example apps/cloud/.dev.vars   # read by `wrangler dev`; ENVIRONMENT=development + WorkOS placeholders
 pnpm install
 pnpm typecheck
 pnpm test

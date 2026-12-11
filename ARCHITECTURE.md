@@ -4,13 +4,13 @@
 
 | Layer | Store | Tables / State | Role |
 | :--- | :--- | :--- | :--- |
-| **Relational Core** | **AWS RDS/Aurora Postgres** *(pooled via CF Hyperdrive)* | Better Auth (`user`, `session`, `organization`, `member`, `team`, `team_member`, `sso_provider`), `agents`, `team_agent`, `agent_grants`, `routines`, `threads` *(metadata index)*, `tasks`, `approvals`, `daemon_devices` | Org-wide queries, unified teams, permission graph, approval inbox, billing & audit trail. |
+| **Relational Core** | **AWS RDS/Aurora Postgres** *(pooled via CF Hyperdrive)* | WorkOS mirrors (`user`, `organization`, `member`) + `team`, `team_member`, `sso_provider`, `agents`, `team_agent`, `agent_grants`, `routines`, `threads` *(metadata index)*, `tasks`, `approvals`, `daemon_devices` | Org-wide queries, unified teams, permission graph, approval inbox, billing & audit trail. |
 | **Hot Agent Sessions & Chats** | **Cloudflare `AgentActorDO` SQLite** *(up to 10 GB/agent)* | `agent_sessions` (CLI `provider_session_id`), `chat_messages` (turns, peer messages, tool calls/results), `pending_peer_calls`, `offline_inbox` | Sub-ms append-only chat & stream storage co-located with Hibernatable WebSockets to local BYOS daemons and UI. |
 | **Cold Archive & Agent Homes** | **Cloudflare R2** *(\$0 egress)* | `agents/<id>/threads/<threadId>.jsonl`, synced `/home/agent` bundles, read-only team skills (`r2_skills_prefix`) | Long-term transcript archive and Local ↔ Cloud VM portability. |
 
 ## 2. Unified Team & Permission Model
 * **Unified `team` table (`kind`: `human` | `hybrid` | `agentic`):**
-  * Humans join via Better Auth's `team_member`; agents join via `team_agent`.
+  * Humans join via `team_member`; agents join via `team_agent`.
   * Supports both `peer_mesh` and `coordinator` (`lead_agent_id`) orchestration modes plus shared read-only team skills (`r2_skills_prefix`).
 * **Polymorphic `agent_grants` (`subjectType: agent | user | team` → `targetType: agent | team`):**
   * Eliminates $N^2$ grant explosion across orgs and enforces explicit `memory_boundary` (`none` | `work_only` | `team_shared`) and `require_approval` (`never` | `external_actions` | `always`).

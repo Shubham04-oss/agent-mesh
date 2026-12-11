@@ -96,25 +96,15 @@ async function run() {
   assert.equal(unauthAgents.status, 401);
   console.log("   ✓ /health OK, unauthenticated /api/agents rejected (401)");
 
-  console.log("2. Signing in via Better Auth + joining seeded Acme AI (org-demo)...");
-  // The seeded alice@acme.local (same password as the web dev quick sign-in) claims the seeded
-  // personal agent-alice via /api/me/agent below; personal agents are owner-only.
-  const email = "alice@acme.local";
-  const password = "playground-password-123";
-
-  let authRes = await authedFetch("/api/auth/sign-in/email", {
+  console.log("2. Signing in (development sign-in) + joining seeded Acme AI (org-demo)...");
+  // The seeded alice@acme.local claims the seeded personal agent-alice via /api/me/agent below;
+  // personal agents are owner-only. POST /api/dev/sign-in needs ENVIRONMENT=development.
+  const authRes = await authedFetch("/api/dev/sign-in", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email: "alice@acme.local", name: "Alice Founder" }),
   });
-  if (!authRes.ok) {
-    authRes = await authedFetch("/api/auth/sign-up/email", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "E2E Alice", email, password }),
-    });
-  }
-  assert.equal(authRes.ok, true, `Better Auth failed: ${await authRes.clone().text()}`);
+  assert.equal(authRes.ok, true, `dev sign-in failed: ${await authRes.clone().text()}`);
 
   const joinRes = await authedFetch("/api/dev/join-demo-org", { method: "POST" });
   assert.equal(joinRes.status, 200);
@@ -147,7 +137,7 @@ async function run() {
   assert.equal(approvalsRes.status, 200);
   const approvalsBody = (await approvalsRes.json()) as { approvals: unknown[] };
   assert.ok(Array.isArray(approvalsBody.approvals));
-  console.log("   ✓ Better Auth session + org-demo fleet, grants, and approvals inbox verified");
+  console.log("   ✓ Dev session + org-demo fleet, grants, and approvals inbox verified");
 
   console.log("3. Testing UI WebSocket role isolation (must reject daemon spoofing)...");
   const uiWs = await openWs(`${CLOUD_WS}/ws/agent/agent-alice`, {
