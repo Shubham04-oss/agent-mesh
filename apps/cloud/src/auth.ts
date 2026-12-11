@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP, organization } from "better-auth/plugins";
 import { createDb, schema, type MeshDb } from "@agent-mesh/db";
+import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared";
 import type { Env } from "./env.js";
 import { personalWorkspaceHooks } from "./personal-workspace.js";
 import { sendSignInCode } from "./sign-in-code.js";
@@ -92,7 +93,7 @@ export function createAuth(env: Env, db: MeshDb) {
     plugins: [
       // Sign in with a one-time code sent by email (8 digits, 5 min expiry, 3 attempts per code).
       emailOTP({
-        otpLength: 8,
+        otpLength: EMAIL_CODE_LENGTH,
         expiresIn: 300,
         allowedAttempts: 3,
         storeOTP: "hashed",

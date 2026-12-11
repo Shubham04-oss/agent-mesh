@@ -1,0 +1,428 @@
+/*
+ * Motion tokens and recipes.
+ *
+ * The shared scale and the per-recipe variables come from transitions.dev
+ * (`_root.css`, skill `transitions-dev`); only the recipes this app uses are
+ * included. Reference a token by usage, not by number: a dropdown close is
+ * --duration-quick even when a design says 160ms. See DESIGN.md › Motion.
+ */
+
+:root {
+  /* Durations */
+  --duration-stagger: 40ms; /* per-item stagger offset */
+  --duration-micro: 80ms; /* tooltip/path delay, shake segment */
+  --duration-quick: 150ms; /* modal/dropdown close, text swap, tooltip appear */
+  --duration-fast: 250ms; /* icon swap, dropdown/modal open, tabs sliding, page slide */
+  --duration-medium: 350ms; /* panel close, toast close */
+  --duration-slow: 400ms; /* panel open, skeleton reveal */
+  --duration-very-slow: 500ms; /* emphasis moments, success check */
+
+  /* Easings */
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1); /* open + close, slide, resize */
+  --ease-in-out: ease-in-out; /* icon swap, text swap, text reveal */
+  --ease-out: ease-out; /* tooltip, colour + shadow changes */
+  --ease-linear: linear; /* spinners, shimmer */
+  --ease-bounce: cubic-bezier(0.34, 1.36, 0.64, 1); /* badge pop */
+
+  /* Distances */
+  --distance-micro: 4px; /* text swap */
+  --distance-small: 6px; /* error shake (small segment) */
+  --distance-base: 8px; /* page slide */
+  --distance-medium: 12px; /* text reveal */
+
+  /* Scales */
+  --scale-large: 0.96; /* modal open / close */
+  --scale-medium: 0.97; /* dropdown open */
+  --scale-small: 0.98; /* tooltip open */
+  --scale-tiny: 0.99; /* dropdown close */
+
+  /* Blur */
+  --blur-small: 2px;
+  --blur-medium: 3px;
+  --blur-large: 8px;
+
+  /* Press feedback (owner's sign-in design: 0.97 over 160ms) */
+  --press-scale: 0.97;
+  --press-duration: 160ms;
+  --press-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Error state shake (transitions.dev #12) */
+  --shake-distance: 6px;
+  --shake-overshoot: 4px;
+  --shake-dur-a: 80ms;
+  --shake-dur-b: 60ms;
+  --shake-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --revert-dur: 280ms;
+
+  /* Success check (transitions.dev #10) */
+  --check-opacity-dur: 500ms;
+  --check-rotate-dur: 500ms;
+  --check-rotate-from: 80deg;
+  --check-bob-dur: 500ms;
+  --check-y-amount: 40px;
+  --check-blur-dur: 500ms;
+  --check-blur-from: 10px;
+  --check-path-dur: 500ms;
+  --check-path-delay: 80ms;
+  --check-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-opacity: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-rotate: cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-bob: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --check-ease-path: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Toggle (transitions.dev #27); travel = track 36 - thumb 16 - 2 * inset 2 */
+  --toggle-dur: 350ms;
+  --toggle-travel: 16px;
+  --toggle-ov1: 1px;
+  --toggle-ov2: 0px;
+  --toggle-track: 150ms;
+  --toggle-ease: cubic-bezier(0.34, 1.35, 0.64, 1);
+
+  /* Tabs sliding (transitions.dev #16) */
+  --tabs-dur: 250ms;
+  --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Menu dropdown (transitions.dev #05) */
+  --dropdown-open-dur: 250ms;
+  --dropdown-close-dur: 150ms;
+  --dropdown-pre-scale: 0.97;
+  --dropdown-closing-scale: 0.99;
+  --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Modal open / close (transitions.dev #06) */
+  --modal-open-dur: 250ms;
+  --modal-close-dur: 150ms;
+  --modal-scale: 0.96;
+  --modal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Tooltip (transitions.dev #17): delayed fade + scale in, near-instant out */
+  --tt-in-dur: 150ms;
+  --tt-out-dur: 50ms;
+  --tt-scale: 0.98;
+  --tt-in-ease: ease-out;
+  --tt-out-ease: ease-out;
+
+  /* Toast (transitions.dev #22) */
+  --toast-open: 350ms;
+  --toast-close: 250ms;
+}
+
+/* ── Error state shake (transitions.dev #12) ─────────────────── */
+/* .t-input owns the visible edge. The error colour itself lives in the
+   component; this rule only owns the tween and the shake. */
+.t-input {
+  transition:
+    background-color var(--duration-quick) var(--ease-out),
+    box-shadow var(--duration-quick) var(--ease-out);
+}
+.t-input.is-shaking {
+  animation: t-input-shake calc(var(--shake-dur-a) * 2 + var(--shake-dur-b) * 2) linear;
+}
+@keyframes t-input-shake {
+  0% { transform: translateX(0); animation-timing-function: var(--shake-ease); }
+  28.57% { transform: translateX(var(--shake-distance)); animation-timing-function: var(--shake-ease); }
+  57.14% { transform: translateX(calc(var(--shake-distance) * -1)); animation-timing-function: var(--shake-ease); }
+  78.57% { transform: translateX(var(--shake-overshoot)); animation-timing-function: var(--shake-ease); }
+  100% { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-input { animation: none !important; transform: none !important; }
+}
+
+/* ── Success check (transitions.dev #10) ─────────────────────── */
+.t-success-check {
+  display: inline-block;
+  transform-origin: center;
+  opacity: 0;
+}
+.t-success-check svg { display: block; overflow: visible; }
+/* 21 = ceil(getTotalLength()) of the check path in components/ui/success-check.tsx (20.15) */
+.t-success-check svg path { stroke-dasharray: 21; stroke-dashoffset: 21; }
+.t-success-check[data-state="in"] {
+  animation:
+    t-check-fade var(--check-opacity-dur) var(--check-ease-opacity) forwards,
+    t-check-rotate var(--check-rotate-dur) var(--check-ease-rotate) forwards,
+    t-check-blur var(--check-blur-dur) var(--check-ease-out) forwards,
+    t-check-bob var(--check-bob-dur) var(--check-ease-bob) forwards;
+}
+.t-success-check[data-state="in"] svg path {
+  animation: t-check-draw var(--check-path-dur) var(--check-ease-path) var(--check-path-delay, 0ms) forwards;
+}
+@keyframes t-check-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes t-check-rotate { from { transform: rotate(var(--check-rotate-from)); } to { transform: rotate(0deg); } }
+@keyframes t-check-blur { from { filter: blur(var(--check-blur-from)); } to { filter: blur(0); } }
+@keyframes t-check-bob { from { translate: 0 var(--check-y-amount); } to { translate: 0 0; } }
+@keyframes t-check-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .t-success-check[data-state="in"] { animation: t-check-fade var(--duration-quick) var(--ease-out) forwards !important; }
+  .t-success-check svg path { animation: none !important; stroke-dashoffset: 0 !important; }
+}
+
+/* ── Toggle (transitions.dev #27), on Base UI Switch data attributes ── */
+.t-toggle { transition: background-color var(--toggle-track) var(--ease-out); }
+.t-toggle-thumb { translate: 0 0; }
+.t-toggle[data-checked] .t-toggle-thumb { translate: var(--toggle-travel) 0; }
+.t-toggle.is-init[data-checked] .t-toggle-thumb { animation: t-toggle-on var(--toggle-dur) var(--toggle-ease) both; }
+.t-toggle.is-init[data-unchecked] .t-toggle-thumb { animation: t-toggle-off var(--toggle-dur) var(--toggle-ease) both; }
+@keyframes t-toggle-on {
+  0% { translate: 0 0; }
+  55% { translate: calc(var(--toggle-travel) + var(--toggle-ov1)) 0; }
+  80% { translate: calc(var(--toggle-travel) - var(--toggle-ov2)) 0; }
+  100% { translate: var(--toggle-travel) 0; }
+}
+@keyframes t-toggle-off {
+  0% { translate: var(--toggle-travel) 0; }
+  55% { translate: calc(0px - var(--toggle-ov1)) 0; }
+  80% { translate: var(--toggle-ov2) 0; }
+  100% { translate: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-toggle-thumb { animation: none !important; }
+}
+
+/* ── Global reduced-motion floor ─────────────────────────────── */
+/* Anything that travels, scales or blurs must also gate itself; this floor
+   catches stragglers. Opacity fades and the press scale are allowed. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* ── Auth page entrance (owner-approved motion spec) ─────────── */
+/* First load only. Each item rises 12px out of a 4px blur over 500ms;
+   `--d` sets its delay (title + sub 0, Google 80, divider 120 (fade only),
+   fields 150/175/195, primary 200–215, footer 240–250 (fade only)). The
+   scene fades in over 700ms; its pill rises at 300ms and its headline at
+   380ms. Pure CSS so it runs from the server-rendered HTML. Reduced
+   motion: a short opacity fade with no delays. */
+.enter-rise {
+  animation: enter-rise 500ms var(--ease-smooth-out) both;
+  animation-delay: var(--d, 0ms);
+}
+.enter-fade {
+  animation: enter-fade 500ms var(--ease-out) both;
+  animation-delay: var(--d, 0ms);
+}
+.enter-scene {
+  animation: enter-fade 700ms var(--ease-out) both;
+}
+@keyframes enter-rise {
+  from { opacity: 0; translate: 0 12px; filter: blur(4px); }
+}
+@keyframes enter-fade {
+  from { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .enter-rise,
+  .enter-fade,
+  .enter-scene { animation: enter-fade 200ms var(--ease-out) both; animation-delay: 0ms; }
+}
+
+/* ── Steps (transitions.dev page side-by-side) ────────────────── */
+/* Every step of a flow sits in one grid cell. The active one is shown; the
+   others cross-fade out over 250ms toward the side they belong to (8px,
+   3px blur) and then become visibility:hidden, which also removes them
+   from the accessibility tree and the tab order. */
+.steps { display: grid; }
+.step {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth-out),
+    translate var(--duration-fast) var(--ease-smooth-out),
+    filter var(--duration-fast) var(--ease-smooth-out),
+    visibility 0s;
+}
+.step[data-active="false"] {
+  opacity: 0;
+  filter: blur(var(--blur-medium));
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-fast) var(--ease-smooth-out),
+    translate var(--duration-fast) var(--ease-smooth-out),
+    filter var(--duration-fast) var(--ease-smooth-out),
+    visibility 0s linear var(--duration-fast);
+}
+.step[data-side="before"] { translate: calc(var(--distance-base) * -1) 0; }
+.step[data-side="after"] { translate: var(--distance-base) 0; }
+@media (prefers-reduced-motion: reduce) {
+  .step { translate: none !important; filter: none !important; }
+}
+
+/* ── Swap: two states stacked in one cell (labels, icons) ──────── */
+/* Busy labels and the password eye. The outgoing state leaves up 4px
+   through a 2px blur, the incoming one arrives from 4px below, 200ms.
+   Icons scale from 0.25 instead of travelling. Both share one grid cell,
+   so the control never changes width. */
+.swap { display: inline-grid; place-items: center; }
+.swap > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 200ms var(--ease-in-out),
+    translate 200ms var(--ease-in-out),
+    scale 200ms var(--ease-in-out),
+    filter 200ms var(--ease-in-out);
+}
+[data-swapped="true"] .swap > .swap-a { opacity: 0; filter: blur(2px); translate: 0 -4px; }
+[data-swapped="false"] .swap > .swap-b { opacity: 0; filter: blur(2px); translate: 0 4px; }
+[data-swapped] .swap > .swap-icon { translate: none; }
+[data-swapped="true"] .swap > .swap-icon.swap-a,
+[data-swapped="false"] .swap > .swap-icon.swap-b { scale: 0.25; }
+@media (prefers-reduced-motion: reduce) {
+  .swap > * { translate: none !important; scale: none !important; }
+}
+
+/* Error message reveal: the slot opens with grid rows (250ms) while the
+   text fades in (280ms). */
+.msg-text { opacity: 0; transition: opacity 280ms var(--ease-out); }
+.msg-text[data-shown="true"] { opacity: 1; }
+
+/* ── Star burst and light-speed warp (owner's motion spec) ─────── */
+/* The look comes from the scene being LEFT (scene change) or the scene on
+   screen (the jump): streaks start at that picture's subject, in its
+   colours. Origin: --cx / --cy, from the subject's fractions (--fx, --fy)
+   of the scene panel, which starts at --scene-left inside the box. Each
+   streak turns to its angle, starts --r0 out (on the ring, at the disc
+   edge), flies to 75vmax and stretches (scaleY .15 → 2.6); the galaxy's
+   swirl (--sw) as they go. Brightest at the outer end. */
+.streaks,
+.warp-origin {
+  --cx: calc(var(--scene-left, 0px) + (100% - var(--scene-left, 0px)) * var(--fx, 0.5));
+  --cy: var(--fy, 50%);
+}
+[data-from="in"] { --t1: #ffe9c7; --t2: #b7a3d6cc; --r0: 20px; --sw: 30deg; --wm: 1; --lm: 1; }
+[data-from="up"] { --t1: #f6c08a; --t2: #a99be8cc; --r0: 130px; --sw: 0deg; --wm: 1.3; --lm: 0.8; }
+[data-from="code"] { --t1: #ffffff; --t2: #f4eef0aa; --r0: 95px; --sw: 0deg; --wm: 0.6; --lm: 1.7; }
+/* Under 860px there is no scene panel: the warp starts at the screen centre. */
+@media (max-width: 860px) {
+  .warp-origin, .warp-origin .streaks { --cx: 50%; --cy: 50%; }
+}
+.streaks { position: absolute; inset: 0; }
+.streak {
+  position: absolute;
+  left: var(--cx);
+  top: var(--cy);
+  width: calc(var(--w) * var(--wm, 1));
+  height: calc(var(--h) * var(--lm, 1));
+  margin-left: calc(var(--w) * var(--wm, 1) / -2);
+  margin-top: calc(var(--h) * var(--lm, 1) * -1);
+  transform-origin: 50% 100%;
+  border-radius: 999px;
+  background: linear-gradient(to top, transparent, var(--t2, rgb(228 232 255 / 0.55)) 65%, var(--t1, #ffffff));
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.streaks--burst .streak {
+  animation: streak-fly 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--order) * 250ms);
+}
+.streaks--warp .streak {
+  animation: streak-fly 900ms cubic-bezier(0.7, 0, 0.84, 0) both;
+  animation-delay: calc(var(--order) * 700ms);
+}
+@keyframes streak-fly {
+  0% { opacity: 0; transform: rotate(var(--angle)) translateY(calc(var(--r0, 0px) * -1)) scaleY(0.15); }
+  25% { opacity: var(--o, 1); }
+  100% { opacity: 0; transform: rotate(calc(var(--angle) + var(--sw, 0deg))) translateY(-75vmax) scaleY(2.6); }
+}
+
+/* ── Scene transitions between auth pages ──────────────────────── */
+/* Each scene leaves and arrives in its own way, about its own subject
+   (--fo): the galaxy spins away as it shrinks and un-spins in; the ring
+   opens past you, brightening, and grows in from small; the eclipse dims to
+   black and comes in from overexposed. Exit 700ms ease-in; enter 1.3s
+   ease-out after 450ms; the note and headline fade in at ~950ms. Same-scene
+   step changes don't touch the scene. */
+.scene-layer { position: absolute; inset: 0; transform-origin: var(--fo, 50% 50%); }
+.scene-layer > .auth-scene__space { transform-origin: var(--fo, 50% 50%); }
+.scene-layer[data-phase="leave"] { animation: 700ms cubic-bezier(0.7, 0, 0.84, 0) both; }
+.scene-layer[data-phase="enter"] { animation: 1300ms cubic-bezier(0.16, 1, 0.3, 1) 450ms both; }
+.scene-layer[data-phase="leave"][data-from="in"] { animation-name: scene-out-in; }
+.scene-layer[data-phase="leave"][data-from="up"] { animation-name: scene-out-up; }
+.scene-layer[data-phase="leave"][data-from="code"] { animation-name: scene-out-code; }
+.scene-layer[data-phase="enter"][data-from="in"] { animation-name: scene-in-in; }
+.scene-layer[data-phase="enter"][data-from="up"] { animation-name: scene-in-up; }
+.scene-layer[data-phase="enter"][data-from="code"] { animation-name: scene-in-code; }
+.scene-layer[data-phase="enter"] .scene-copy {
+  animation: enter-fade 500ms var(--ease-out) 950ms both;
+}
+@keyframes scene-out-in { to { opacity: 0; scale: 0.7; rotate: -24deg; filter: blur(8px) brightness(1); } }
+@keyframes scene-out-up { to { opacity: 0; scale: 1.7; filter: blur(10px) brightness(1.2); } }
+@keyframes scene-out-code { to { opacity: 0; scale: 0.88; filter: blur(6px) brightness(0.25); } }
+@keyframes scene-in-in { from { opacity: 0; scale: 1.25; rotate: 12deg; filter: blur(10px) brightness(1); } }
+@keyframes scene-in-up { from { opacity: 0; scale: 0.6; filter: blur(10px) brightness(1); } }
+@keyframes scene-in-code { from { opacity: 0; scale: 1.1; filter: blur(8px) brightness(2.2); } }
+
+/* The incoming form waits for the scene, then does the usual side slide. */
+.form-arrive {
+  animation: form-arrive var(--duration-fast) var(--ease-smooth-out) 550ms both;
+}
+@keyframes form-arrive {
+  from { opacity: 0; translate: var(--distance-base) 0; filter: blur(var(--blur-medium)); }
+}
+/* After the first page, entrances are the layout's job, not each item's. */
+[data-transitioned="true"] .enter-rise,
+[data-transitioned="true"] .enter-fade { animation: none; }
+
+/* ── Light-speed arrival ──────────────────────────────────────── */
+.warp-form-out {
+  animation: warp-form-out 400ms var(--ease-out) both;
+}
+@keyframes warp-form-out {
+  to { opacity: 0; filter: blur(6px); }
+}
+.warp-scene-accelerate {
+  animation: warp-scene-accelerate 1300ms cubic-bezier(0.7, 0, 0.84, 0) both;
+}
+@keyframes warp-scene-accelerate {
+  to { transform: scale(1.7); filter: blur(6px); }
+}
+/* During the jump the galaxy keeps turning and the eclipse goes dark. */
+.warp-scene-accelerate .scene-layer:not([data-phase="leave"])[data-from="in"] > .auth-scene__space {
+  animation: jump-in 1300ms cubic-bezier(0.7, 0, 0.84, 0) both;
+}
+.warp-scene-accelerate .scene-layer:not([data-phase="leave"])[data-from="code"] > .auth-scene__space {
+  animation: jump-code 1300ms cubic-bezier(0.7, 0, 0.84, 0) both;
+}
+@keyframes jump-in { to { rotate: -14deg; } }
+@keyframes jump-code { to { filter: blur(5px) brightness(0.35); } }
+/* The jump ends in black: a hard cut (no transition, one frame) at 1150ms
+   (lib/warp.ts sets data-on on the same clock as the hand-off), while the
+   streaks are still at full speed, above the streaks, the scene and the
+   form. It holds through the route hand-off (~200ms); the overlay unmounts
+   as the workspace starts to arrive out of the black. */
+.warp-dark {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #000;
+  opacity: 0;
+}
+.warp-dark[data-on="true"] { opacity: 1; }
+/* Held invisible for the route swap (no transition, no animation). */
+.app-root[data-arrive="hold"] { opacity: 0; }
+/* The workspace arrives out of the light. */
+.app-root[data-arrive="true"] {
+  animation: app-arrive 800ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes app-arrive {
+  from { opacity: 0; transform: scale(1.04); filter: blur(10px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaks { display: none; }
+  /* [data-from] matches the per-scene rules' specificity, so these win. */
+  .scene-layer[data-phase="leave"][data-from] { animation: enter-fade 300ms var(--ease-out) reverse both; }
+  .scene-layer[data-phase="enter"][data-from] { animation: enter-fade 300ms var(--ease-out) both; }
+  .scene-layer[data-phase="enter"] .scene-copy { animation: none; }
+  .scene-layer, .scene-layer > .auth-scene__space { rotate: 0deg !important; }
+  .warp-scene-accelerate .scene-layer > .auth-scene__space { animation: none; }
+  .form-arrive { animation: enter-fade 300ms var(--ease-out) both; }
+  .warp-scene-accelerate { animation: none; }
+  .warp-form-out { animation: warp-form-out 300ms var(--ease-out) both; filter: none; }
+  .app-root[data-arrive="true"] { animation: enter-fade 300ms var(--ease-out) both; }
+}

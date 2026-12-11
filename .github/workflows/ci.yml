@@ -13,7 +13,7 @@ jobs:
   verify:
     name: Typecheck, Test & Build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     # Postgres for apps/cloud integration tests (src/integration.test.ts).
     services:
@@ -67,4 +67,10 @@ jobs:
 
       - name: Build web app
         run: pnpm --filter @agent-mesh/web build
+
+      - name: Install Chromium for browser tests
+        run: pnpm --filter @agent-mesh/web exec playwright install --with-deps chromium
+
+      - name: Browser tests (auth flows, API mocked)
+        run: pnpm --filter @agent-mesh/web test:e2e
 # CD (Cloudflare Workers / Wrangler deploy & Daemon releases) will be added in a separate workflow later.
