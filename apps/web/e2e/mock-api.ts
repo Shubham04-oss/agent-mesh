@@ -1,3 +1,4 @@
+import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
 import type { Page, Route } from "@playwright/test";
 
 /**
@@ -7,7 +8,7 @@ import type { Page, Route } from "@playwright/test";
  * is INVALID_OTP. Existing and new emails get the same sign-up answer, as the
  * server gives with requireEmailVerification.
  */
-export const GOOD_CODE = "24681357";
+export const GOOD_CODE = "246813579".slice(0, EMAIL_CODE_LENGTH);
 export const PASSWORD = "Correct-Horse-42!";
 
 export interface MockOptions {

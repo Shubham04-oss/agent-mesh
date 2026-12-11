@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockApi, open } from "./mock-api";
+import { GOOD_CODE, mockApi, open } from "./mock-api";
 
 const NEW_AGENT = { name: "Ada's Agent", onboardedAt: null };
 const focusedLabel = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim());
@@ -179,6 +179,6 @@ test("a new account from sign-up verification lands on /welcome", async ({ page 
   await page.getByLabel("Password", { exact: true }).fill("Correct-Horse-42!");
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByRole("textbox", { name: /-digit code/ }).focus();
-  await page.keyboard.type("24681357");
+  await page.keyboard.type(GOOD_CODE);
   await expect(page).toHaveURL("/welcome", { timeout: 6000 });
 });

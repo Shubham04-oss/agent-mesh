@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
 import { GOOD_CODE, PASSWORD, mockApi, open, typeCode } from "./mock-api";
+
+const N = EMAIL_CODE_LENGTH;
 
 const ADA = "ada@example.com";
 
@@ -74,14 +77,14 @@ test.describe("sign in with a code", () => {
     await page.getByRole("link", { name: "Email me a code instead" }).click();
     await expect(page).toHaveURL("/sign-in/code");
     await expect(page.getByLabel("Email")).toHaveValue(ADA);
-    await expect(page.getByText("We’ll email you an 8-digit code.")).toBeVisible();
+    await expect(page.getByText(`We’ll email you an ${N}-digit code.`)).toBeVisible();
 
     await page.getByRole("button", { name: "Send code" }).click();
     await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-    // Eight boxes, the same length the server sends.
-    await expect(page.getByLabel(/Digit \d of 8/)).toHaveCount(7);
+    // EMAIL_CODE_LENGTH boxes, the same length the server sends.
+    await expect(page.getByLabel(new RegExp(`Digit \\d of ${N}`))).toHaveCount(N - 1);
 
-    await typeCode(page, "11112222");
+    await typeCode(page, "111122223".slice(0, N));
     await expect(page.getByText("That code didn’t work.")).toBeVisible();
     expect(api.signedIn()).toBe(false);
 
@@ -89,14 +92,14 @@ test.describe("sign in with a code", () => {
     await expect(page).toHaveURL("/", { timeout: 6000 });
   });
 
-  test("a short code asks for all 8 digits", async ({ page }) => {
+  test("a short code asks for all the digits", async ({ page }) => {
     await mockApi(page);
     await open(page, "/sign-in/code");
     await page.getByLabel("Email").fill(ADA);
     await page.getByRole("button", { name: "Send code" }).click();
     await typeCode(page, "1234");
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByText("Enter all 8 digits.")).toBeVisible();
+    await expect(page.getByText(`Enter all ${N} digits.`)).toBeVisible();
   });
 });
 
@@ -114,7 +117,7 @@ test.describe("sign up", () => {
     const api = await mockApi(page);
     await signUp(page, "new@example.com");
     expect(api.signedIn()).toBe(false);
-    await expect(page.getByText("Enter the 8-digit code we sent to")).toBeVisible();
+    await expect(page.getByText(`Enter the ${N}-digit code we sent to`)).toBeVisible();
     await typeCode(page, GOOD_CODE);
     await expect(page).toHaveURL(/\/(welcome)?$/, { timeout: 6000 });
     expect(api.calls.some((c) => c.path === "/auth/email-otp/verify-email")).toBe(true);
