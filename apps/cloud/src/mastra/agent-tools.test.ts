@@ -25,7 +25,6 @@ vi.mock("cloudflare:workers", () => ({
 }));
 
 const SECRETS = {
-  BETTER_AUTH_SECRET: "secret-better-auth",
   CF_AIG_TOKEN: "secret-aig-token",
   ANTHROPIC_API_KEY: "secret-anthropic",
   COMPOSIO_API_KEY: "secret-composio",
@@ -34,7 +33,6 @@ const SECRETS = {
 function baseEnv(overrides: Partial<Env> = {}): Env {
   return {
     ENVIRONMENT: "test",
-    BETTER_AUTH_URL: "http://localhost:8787",
     CF_ACCOUNT_ID: "acct_test",
     CF_AI_GATEWAY_ID: "mandate",
     AGENT_ACTOR: {} as Env["AGENT_ACTOR"],
