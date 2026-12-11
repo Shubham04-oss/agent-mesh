@@ -1,5 +1,6 @@
 import type { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { AuthLimiterDO } from "./durable-objects/auth-limiter.js";
+import type { AgentSandbox } from "./durable-objects/agent-sandbox.js";
 import type { RoutineWorkflowParams } from "./workflows/agent-routine.js";
 
 export interface TriggerQueueMessage {
@@ -58,4 +59,16 @@ export interface Env {
   AGENT_ROUTINE_WORKFLOW: Workflow<RoutineWorkflowParams>;
   TRIGGERS_QUEUE: Queue<TriggerQueueMessage>;
   AGENT_STORAGE: R2Bucket;
+
+  // Optional agent tool backends; each tool reports "... is not configured" when its binding is absent.
+  /** One Linux sandbox (Cloudflare Container) per agent. */
+  AGENT_SANDBOX?: DurableObjectNamespace<AgentSandbox>;
+  /** Worker Loader: runs model-written JavaScript in throwaway Dynamic Workers. */
+  LOADER?: WorkerLoader;
+  /** Workers AI, used for embeddings through the `mandate` AI Gateway. */
+  AI?: Ai;
+  /** Vectorize index for per-agent vector memory (filtered by the `agentId` metadata index). */
+  MEMORY_INDEX?: Vectorize;
+  /** AI Search instance indexing the `agent-mesh-homes` R2 bucket. */
+  HOME_SEARCH?: AiSearchInstance;
 }
