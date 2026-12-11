@@ -18,6 +18,7 @@ import {
   useRedirectIfSignedIn,
 } from "../../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../../lib/warp";
+import { needsOnboarding } from "../../../lib/my-agent";
 
 export const Route = createFileRoute("/_auth/sign-in/code")({
   head: () => ({ meta: [{ title: "Sign in with a code · oryxa" }] }),
@@ -81,9 +82,11 @@ function SignInCodePage() {
             resend={async () =>
               (await authCall(() => authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: "sign-in" }))).error
             }
-            onVerified={() =>
-              launchWarp(() => navigate({ to: "/", replace: true }))
-            }
+            // A code can create the account: a new agent goes to onboarding.
+            onVerified={async () => {
+              if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
+              await launchWarp(() => navigate({ to: "/", replace: true }));
+            }}
           />
         )
       }

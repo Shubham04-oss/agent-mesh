@@ -9,6 +9,7 @@ import { authCall, authClient, describeAuthError, sendEmailVerificationCode, ver
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../../lib/warp";
+import { needsOnboarding } from "../../../lib/my-agent";
 import { handOffEmail } from "../../../lib/email-handoff";
 
 export const Route = createFileRoute("/_auth/sign-in/")({
@@ -37,7 +38,12 @@ function SignInPage() {
   // While signing in, the light-speed warp (not the redirect) takes us home.
   useRedirectIfSignedIn({ enabled: !busy });
 
-  const enter = () => launchWarp(() => navigate({ to: "/", replace: true }));
+  // An agent not yet set up goes to onboarding (a scene change); everyone
+  // else keeps the button busy through the warp into the workspace.
+  const enter = async () => {
+    if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
+    await launchWarp(() => navigate({ to: "/", replace: true }));
+  };
 
   return (
     <Steps order={["password", "verify"] as const} active={step} focusTarget={(key) => (key === "verify" ? otpRef.current : undefined)}>

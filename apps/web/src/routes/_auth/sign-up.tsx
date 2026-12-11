@@ -9,8 +9,9 @@ import { Button, Divider, Field, Input, PasswordInput } from "../../components/u
 import { authCall, authClient, describeAuthError, sendEmailVerificationCode, verifyEmailCode, type AuthError } from "../../lib/auth-client";
 import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
-import { launchWarp } from "../../lib/warp";
 import { takeHandedOffEmail } from "../../lib/email-handoff";
+import { needsOnboarding } from "../../lib/my-agent";
+import { launchWarp } from "../../lib/warp";
 
 export const Route = createFileRoute("/_auth/sign-up")({
   head: () => ({ meta: [{ title: "Create your account · oryxa" }] }),
@@ -75,7 +76,12 @@ function SignUpPage() {
               return error;
             }}
             resend={async () => (await sendEmailVerificationCode(email.trim())).error}
-            onVerified={() => launchWarp(() => navigate({ to: "/", replace: true }))}
+            // A new account sets up its agent first (a scene change to /welcome);
+            // the light-speed jump comes at the end of onboarding.
+            onVerified={async () => {
+              if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
+              await launchWarp(() => navigate({ to: "/", replace: true }));
+            }}
           />
         )
       }

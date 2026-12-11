@@ -8,7 +8,7 @@ import {
   ensureDefaultAgentHomeInR2,
   loadAgentHomeContextFromR2,
 } from "./home.js";
-import { createCloudMastra, DEFAULT_CLOUD_AGENT_MODEL } from "./index.js";
+import { createCloudMastra, DEFAULT_CLOUD_AGENT_MODEL, type ApprovalPolicy } from "./index.js";
 
 export { loadAgentHomeContextFromR2 };
 
@@ -110,16 +110,18 @@ export async function runMastraTurn(input: RunMastraTurnInput): Promise<{
   // Load agent persona from Postgres and ensure starter R2 home exists
   let agentName = input.agentId;
   let agentKind = "personal";
+  let approvalPolicy: ApprovalPolicy | undefined;
   try {
     const agentRow = await withDb(input.env, (db) =>
       db.query.agents.findFirst({
-        columns: { name: true, kind: true },
+        columns: { name: true, kind: true, approvalPolicy: true },
         where: (a, { eq }) => eq(a.id, input.agentId),
       }),
     );
     if (agentRow) {
       agentName = agentRow.name;
       agentKind = agentRow.kind;
+      approvalPolicy = agentRow.approvalPolicy;
     }
   } catch {
     // Fallback to agentId when DB is unavailable in tests
@@ -163,6 +165,7 @@ export async function runMastraTurn(input: RunMastraTurnInput): Promise<{
     agentKind,
     isPeerCall: input.incomingRole === "peer_agent",
     memoryBoundary,
+    approvalPolicy,
     extraInstructions,
   });
   const agent = mastra.getAgent("primaryAgent");

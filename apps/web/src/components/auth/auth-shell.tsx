@@ -57,7 +57,7 @@ export function AuthFrame({ pathname, children }: { pathname: string; children: 
 
   return (
     <div className="relative isolate flex min-h-dvh overflow-hidden bg-shell text-ink" data-transitioned={transitions > 0}>
-      <SceneStage layers={layers} accelerate={warp === "launch" || warp === "dark" || warp === "handoff"} />
+      <SceneStage layers={layers} accelerate={(warp === "launch" || warp === "dark" || warp === "handoff") && set !== "welcome"} />
       <div
         className={cn(
           "relative z-10 flex min-h-dvh w-(--auth-side) max-w-full flex-col gap-8",

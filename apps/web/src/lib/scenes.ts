@@ -23,6 +23,8 @@ export const sceneSets = {
     { file: "cluster-violet-2048.webp", alt: "A violet star cluster in a dark sky" },
   ],
   code: [{ file: "eclipse-corona-2048.webp", alt: "An eclipse with its corona glowing around a dark disc" }],
+  // Onboarding draws its own scene (components/onboarding/orbit-scene.tsx).
+  welcome: [],
 } satisfies Record<string, ScenePicture[]>;
 
 export type SceneSet = keyof typeof sceneSets;
@@ -35,7 +37,7 @@ export interface SceneCopy {
   sub: string;
 }
 
-export const sceneCopy: Record<SceneSet, SceneCopy> = {
+export const sceneCopy: Record<Exclude<SceneSet, "welcome">, SceneCopy> = {
   "sign-in": {
     pill: { title: "Atlas kept watch", attention: "3 things", sub: "need you this morning" },
     headline: "One crew. Every ask answered.",
@@ -60,10 +62,13 @@ export const sceneCopy: Record<SceneSet, SceneCopy> = {
  * own colours (motion.css › data-from): the galaxy's core, the ring's
  * brightest band, the eclipse's disc edge. `from` is the CSS key.
  */
-export const sceneFocus: Record<SceneSet, { from: "in" | "up" | "code"; x: number; y: number }> = {
+export const sceneFocus: Record<SceneSet, { from: "in" | "up" | "code" | "welcome"; x: number; y: number }> = {
   "sign-in": { from: "in", x: 0.5, y: 0.49 },
   "sign-up": { from: "up", x: 0.51, y: 0.5 },
   code: { from: "code", x: 0.454, y: 0.6 },
+  // The warp leaves from the moon; its origin is set in motion.css (the
+  // moon sits a fixed offset from the panel centre, not at a fraction).
+  welcome: { from: "welcome", x: 0.5, y: 0.5 },
 };
 
 /** Which scene each auth path shows; null for paths outside the auth pages. */
@@ -72,6 +77,7 @@ export function sceneForPath(pathname: string): SceneSet | null {
   if (path === "/sign-up") return "sign-up";
   if (path === "/sign-in/code") return "code";
   if (path === "/sign-in") return "sign-in";
+  if (path === "/welcome") return "welcome";
   return null;
 }
 
@@ -92,6 +98,7 @@ export function pickScene(set: SceneSet): PickedScene | null {
   const existing = picked.get(set);
   if (existing) return existing;
   const pictures: ScenePicture[] = sceneSets[set];
+  if (pictures.length === 0) return null;
   const picture = pictures[Math.floor(Math.random() * pictures.length)] ?? pictures[0]!;
   const choice = { ...picture, url: `${base}/${picture.file}` };
   picked.set(set, choice);

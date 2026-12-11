@@ -13,6 +13,7 @@ import { organization, team, user } from "./auth";
 import {
   agentKindEnum,
   agentRuntimeTypeEnum,
+  agentAvatarEnum,
   approvalPolicyEnum,
   approvalStatusEnum,
   billingSourceEnum,
@@ -56,6 +57,12 @@ export const agents = pgTable(
       .default("claude"),
     r2HomePrefix: text("r2_home_prefix"),
     composioEntityId: text("composio_entity_id"),
+    // Onboarding: the moon colour, how much it may do alone, and when setup finished.
+    avatar: agentAvatarEnum("avatar").notNull().default("silver"),
+    approvalPolicy: approvalPolicyEnum("approval_policy")
+      .notNull()
+      .default("external_actions"),
+    onboardedAt: timestamp("onboarded_at"),
     dailyTokenLimit: integer("daily_token_limit"),
     monthlyBudgetMicrocents: bigint("monthly_budget_microcents", {
       mode: "number",

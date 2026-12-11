@@ -8,8 +8,8 @@ const TOAST_ID = "google-sign-in";
 
 /**
  * Starts Google sign-in. Better Auth answers with Google's URL and the client
- * redirects; Google returns to the cloud worker, which lands back on `/`, or
- * on `/sign-in?error=…` when Google sign-in didn't finish (that error shows
+ * redirects; Google returns to the cloud worker, which lands back on `/` (`/welcome` for a
+ * new account), or on `/sign-in?error=…` when Google sign-in didn't finish (that error shows
  * here as a toast). "Last used" is recorded only once the session exists
  * (lib/last-sign-in.ts › useSettleGoogleSignIn), never on the click.
  */
@@ -51,6 +51,8 @@ export function GoogleButton({ label, style, className }: { label: string; style
       authClient.signIn.social({
         provider: "google",
         callbackURL: `${origin}/`,
+        // A first Google sign-in creates the account: set up the agent first.
+        newUserCallbackURL: `${origin}/welcome`,
         errorCallbackURL: `${origin}/sign-in`,
       }),
     );

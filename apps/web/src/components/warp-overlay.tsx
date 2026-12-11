@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import type { CSSProperties } from "react";
+import { avatarOf, onboardingState } from "../lib/onboarding";
 import { sceneFocus } from "../lib/scenes";
 import { useWarpPhase, warpScene } from "../lib/warp";
 import { Streaks, originStyle } from "./streaks";
@@ -19,7 +21,7 @@ export function WarpOverlay() {
     <div
       aria-hidden
       className="warp-origin pointer-events-none fixed inset-0 z-[100]"
-      style={originStyle(from, "var(--auth-scene-inset)")}
+      style={{ ...originStyle(from, "var(--auth-scene-inset)"), ...moonTints(from) }}
       data-from={sceneFocus[from].from}
     >
       <Streaks variant="warp" from={from} sceneLeft="var(--auth-scene-inset)" />
@@ -36,4 +38,11 @@ export function AppArrival({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
+}
+
+/** Launching from onboarding: the streaks take the agent's moon colours. */
+function moonTints(from: string): CSSProperties {
+  if (from !== "welcome") return {};
+  const avatar = avatarOf(onboardingState().avatar);
+  return { "--t1": avatar.tint, "--t2": `${avatar.moon}cc` } as CSSProperties;
 }

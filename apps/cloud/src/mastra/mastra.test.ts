@@ -8,7 +8,7 @@ import {
   readAgentHomeFile,
   writeAgentHomeFile,
 } from "./home.js";
-import { createCloudMastra } from "./index.js";
+import { buildSystemInstructions, createCloudMastra } from "./index.js";
 import { loadAgentHomeContextFromR2, toConversationHistory } from "./runner.js";
 
 function fakeEnv(overrides: Partial<Env> = {}): Env {
@@ -148,6 +148,18 @@ describe("Mastra cloud agent runtime", () => {
     expect(() =>
       createCloudMastra(fakeEnv({ CF_ACCOUNT_ID: undefined })),
     ).toThrow(/CF_ACCOUNT_ID/);
+  });
+
+  it("steers requestHumanApprovalTool by the agent's approval policy", () => {
+    const always = buildSystemInstructions({ agentId: "a", approvalPolicy: "always" });
+    const external = buildSystemInstructions({ agentId: "a", approvalPolicy: "external_actions" });
+    const never = buildSystemInstructions({ agentId: "a", approvalPolicy: "never" });
+    expect(new Set([always, external, never]).size).toBe(3);
+    expect(always).toMatch(/before ANY action that changes anything/);
+    expect(external).toMatch(/leaves the workspace/);
+    expect(never).toMatch(/do NOT call `requestHumanApprovalTool`/);
+    // No policy stored yet behaves like the default.
+    expect(buildSystemInstructions({ agentId: "a" })).toBe(external);
   });
 
   it("enforces R2 home path safety, memoryBoundary, and peer write protection", async () => {

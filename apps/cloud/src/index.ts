@@ -25,6 +25,7 @@ import { emailLimiterKey } from "./auth-limits.js";
 import { canAccessAgent, isAgentOwner, type AgentAccessRow } from "./agent-access.js";
 import { AuthLimiterDO } from "./durable-objects/auth-limiter.js";
 import { verifyPassword } from "better-auth/crypto";
+import { applyAgentProfilePatch, connectedToolkitSlugs, ONBOARDING_TOOLKITS } from "./agent-profile.js";
 import {
   ensureDefaultAgentHomeInR2,
   listAgentHomeFiles,
@@ -317,6 +318,41 @@ app.get("/api/me/agent", async (c) => {
   });
 
   return c.json({ agent });
+});
+
+// Owner-only profile edits for the personal agent (onboarding + settings): name, avatar,
+// approval policy and finishing onboarding. A changed approval policy is audited.
+app.patch("/api/me/agent", async (c) => {
+  const organizationId = c.get("organizationId");
+  const userId = c.get("userId");
+  if (!organizationId || !userId) {
+    return c.json({ error: "No active organization" }, 403);
+  }
+  const body = await c.req.json().catch(() => null);
+  const result = await withDb(c.env, (db) =>
+    applyAgentProfilePatch(
+      {
+        findPersonalAgent: (orgId, ownerId) =>
+          db.query.agents.findFirst({
+            where: (a, { and: andOp, eq: eqOp }) =>
+              andOp(eqOp(a.organizationId, orgId), eqOp(a.ownerUserId, ownerId), eqOp(a.kind, "personal")),
+          }),
+        update: async (agentId, orgId, set) => {
+          await db
+            .update(schema.agents)
+            .set(set)
+            .where(and(eq(schema.agents.id, agentId), eq(schema.agents.organizationId, orgId)));
+        },
+        insertAudit: async (row) => {
+          await db.insert(schema.auditLogs).values({ id: `aud_${crypto.randomUUID()}`, ...row });
+        },
+        get: (agentId) => db.query.agents.findFirst({ where: (a, { eq: eqOp }) => eqOp(a.id, agentId) }),
+      },
+      { organizationId, userId, body },
+    ),
+  );
+  if (result.status !== 200) return c.json({ error: result.error }, result.status);
+  return c.json({ agent: result.agent });
 });
 
 // Inspect persistent R2 home files (`AGENT.md`, `MEMORY.md`, `workspace/*`) for an agent
@@ -773,6 +809,24 @@ app.post("/api/agents/:agentId/composio/connect", async (c) => {
   }
 });
 
+// Which onboarding toolkits the agent has connected (live from Composio), so the connect
+// step survives the OAuth round trip. 503 when Composio isn't configured.
+app.get("/api/agents/:agentId/composio/toolkits", async (c) => {
+  const composio = createComposio(c.env);
+  if (!composio) {
+    return c.json({ error: "Composio is not configured" }, 503);
+  }
+  try {
+    const session = await resolveAgentSession(c.env, composio, c.req.param("agentId"));
+    const page = await session.toolkits({ toolkits: [...ONBOARDING_TOOLKITS], limit: ONBOARDING_TOOLKITS.length });
+    return c.json({ connected: connectedToolkitSlugs(page.items) });
+  } catch (err) {
+    const status = composioClientErrorStatus(err);
+    if (!status) throw err;
+    return c.json({ error: (err as Error).message }, status);
+  }
+});
+
 const ComposioTriggerSchema = z.object({
   triggerSlug: z.string().min(1),
   triggerConfig: z.record(z.string(), z.unknown()).optional(),
@@ -872,6 +926,9 @@ app.post("/api/composio/webhooks", async (c) => {
 
 // Composio MCP proxy for local daemons: the project API key (session.mcp.headers) is added
 // here and never reaches daemons or agent VMs. Outside /api, so daemon-token auth only.
+// ponytail: tools/call requests pass through without checking agents.approval_policy. The
+// follow-up classifies the Composio tool slug here (and in the cloud agent's tools), creates
+// an approvals row, and replays the approved call with an idempotencyKey.
 const composioMcpCache = new Map<string, { url: string; headers: Record<string, string> }>();
 const COMPOSIO_MCP_CACHE_MAX = 500;
 const MCP_MAX_BODY_BYTES = 4 * 1024 * 1024;

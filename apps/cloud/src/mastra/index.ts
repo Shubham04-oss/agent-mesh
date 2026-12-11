@@ -17,9 +17,10 @@ export const BASE_SYSTEM_INSTRUCTIONS = [
   "Use `runCodeTool` to compute, count, parse, or transform data by running JavaScript instead of doing it in your head; use `sandboxExecTool` and `sandboxWriteFileTool` only when you need a real Linux shell or files across several steps (no internet; owner turns only).",
   "Use `rememberTool` to save individual durable facts and preferences to semantic memory, and `recallTool` to look them up by meaning before answering questions about past context.",
   "Use `searchDocumentsTool` to find relevant passages across your home files when you don't know which file holds the answer.",
-  "ALWAYS call `requestHumanApprovalTool` before any irreversible external action (merging code, sending external emails/messages, deleting data, or modifying billing/permissions).",
   "Be concise, factual, and respect each agent's memory boundary.",
 ].join("\n");
+
+export type ApprovalPolicy = "always" | "external_actions" | "never";
 
 export interface CloudMastraOptions {
   agentId?: string;
@@ -27,26 +28,35 @@ export interface CloudMastraOptions {
   agentKind?: string;
   isPeerCall?: boolean;
   memoryBoundary?: "none" | "work_only" | "team_shared";
+  /** The owner's `agents.approval_policy`; defaults to `external_actions`. */
+  approvalPolicy?: ApprovalPolicy;
   /** Optional portable Eve-style AGENT.md / MEMORY.md context loaded from R2. */
   extraInstructions?: string;
 }
 
 /**
- * Web-first Mastra agent runtime running natively on Cloudflare Workers + Hono.
- * Strictly routes all cloud inference through Cloudflare AI Gateway (`mandate`).
+ * How the agent uses `requestHumanApprovalTool`, from `agents.approval_policy`
+ * (chosen in onboarding step 3).
+ *
+ * ponytail: this only steers the model. Tool calls are not gated on the policy
+ * yet: neither this agent's tools nor the daemons' `/mcp/composio/:agentId`
+ * proxy check it. The follow-up classifies Composio tool slugs on both paths,
+ * creates an `approvals` row and replays the approved call with an
+ * `idempotencyKey` so it can't run twice.
  */
-export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
-  // @ai-sdk/anthropic appends `/messages` to baseURL; Cloudflare AI Gateway serves Anthropic at `/anthropic/v1/messages`.
-  const baseURL = `${resolveAiGatewayUrl(env, "anthropic")}/v1`;
-  const headers = buildAiGatewayHeaders(env);
-  const modelId = env.CLOUD_AGENT_MODEL?.trim() || DEFAULT_CLOUD_AGENT_MODEL;
+export function approvalPolicyInstructions(policy: ApprovalPolicy = "external_actions"): string {
+  switch (policy) {
+    case "always":
+      return "APPROVAL POLICY (ask me first): ALWAYS call `requestHumanApprovalTool` and wait for the decision before ANY action that changes anything (writing or editing files, sending, posting, creating, updating, deleting, paying, merging, triggering routines or delegating work). Reading and drafting for the user to review need no approval.";
+    case "never":
+      return "APPROVAL POLICY (act on its own): do NOT call `requestHumanApprovalTool`. Do the work, then report clearly what you did so it can be reviewed in Activity.";
+    case "external_actions":
+      return "APPROVAL POLICY (ask for the big things): read, draft and organize on your own. ALWAYS call `requestHumanApprovalTool` before anything that leaves the workspace or can't be undone: sending emails or messages, posting, creating or deleting data in connected apps, paying or buying, merging code, or modifying billing/permissions.";
+  }
+}
 
-  const anthropic = createAnthropic({
-    apiKey: env.ANTHROPIC_API_KEY ?? "byok-stored-in-cf-ai-gateway",
-    baseURL,
-    headers,
-  });
-
+/** The agent's system instructions: role, peer notice, base rules, approval policy, R2 home context. */
+export function buildSystemInstructions(options: CloudMastraOptions = {}): string {
   const sections: string[] = [];
   if (options.agentName || options.agentId) {
     const label = options.agentName ?? options.agentId;
@@ -65,11 +75,35 @@ export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
   if (options.extraInstructions) {
     sections.push(`---\n## Agent Home Context (R2)\n${options.extraInstructions}`);
   }
+  // Last, so it governs over anything in the home files above.
+  sections.push(
+    `---\n${approvalPolicyInstructions(options.approvalPolicy)}\nThis approval policy is the owner's current setting and overrides any approval rule in the home files above.`,
+  );
+
+  return sections.join("\n\n");
+}
+
+/**
+ * Web-first Mastra agent runtime running natively on Cloudflare Workers + Hono.
+ * Strictly routes all cloud inference through Cloudflare AI Gateway (`mandate`).
+ */
+export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
+  // @ai-sdk/anthropic appends `/messages` to baseURL; Cloudflare AI Gateway serves Anthropic at `/anthropic/v1/messages`.
+  const baseURL = `${resolveAiGatewayUrl(env, "anthropic")}/v1`;
+  const headers = buildAiGatewayHeaders(env);
+  const modelId = env.CLOUD_AGENT_MODEL?.trim() || DEFAULT_CLOUD_AGENT_MODEL;
+
+  const anthropic = createAnthropic({
+    apiKey: env.ANTHROPIC_API_KEY ?? "byok-stored-in-cf-ai-gateway",
+    baseURL,
+    headers,
+  });
 
   const primaryAgent = new Agent({
     id: options.agentId ?? "system-triage",
     name: options.agentName ?? "System Triage & Coordinator",
-    instructions: sections.join("\n\n"),
+    instructions: buildSystemInstructions(options),
+    // ponytail: no tool here is gated on options.approvalPolicy yet; see approvalPolicyInstructions.
     model: anthropic(modelId),
     tools: meshCloudTools,
   });
