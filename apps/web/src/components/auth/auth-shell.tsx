@@ -94,7 +94,7 @@ export function AuthLink({
   onNavigate,
   children,
 }: {
-  to: "/sign-in" | "/sign-up" | "/sign-in/code";
+  to: "/sign-in" | "/sign-up" | "/sign-in/code" | "/forgot-password";
   className?: string;
   /** Runs on click, before the route changes. */
   onNavigate?: () => void;

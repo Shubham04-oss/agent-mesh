@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { AuthHeading, Steps } from "../../components/auth/auth-shell";
 import { ONBOARDING_APPS, type OnboardingApp } from "../../components/onboarding/app-logos";
 import { Button, Field, Input, SpinnerIcon } from "../../components/ui";
-import { authCall, authClient, useSession } from "../../lib/auth-client";
+import { auth, useSession } from "../../lib/auth-client";
 import { fetchConnectedToolkits, loadMyAgent, patchMyAgent, startComposioConnect } from "../../lib/my-agent";
 import {
   AVATARS,
@@ -72,7 +72,7 @@ function WelcomePage() {
   // active workspace → a way out. Otherwise read real connections.
   useEffect(() => {
     if (session.isPending) return;
-    if (!session.data?.session) {
+    if (!session.data) {
       void navigate({ to: "/sign-in", replace: true });
       return;
     }
@@ -99,7 +99,7 @@ function WelcomePage() {
     return () => {
       cancelled = true;
     };
-  }, [session.isPending, session.data?.session, navigate, retry]);
+  }, [session.isPending, session.data, navigate, retry]);
 
   // Back from Composio's page via the browser's Back button restores this
   // page from the bfcache: free a stuck Connect and read connections again.
@@ -212,7 +212,7 @@ function Unavailable({ onRetry }: { onRetry: () => void }) {
         className="enter-rise w-full"
         onClick={async () => {
           setSigningOut(true);
-          await authCall(() => authClient.signOut());
+          await auth.signOut();
           await navigate({ to: "/sign-in", replace: true });
         }}
       >

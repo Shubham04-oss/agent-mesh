@@ -48,7 +48,7 @@ export function clearGooglePending() {
  */
 export function useSettleGoogleSignIn() {
   const { data, isPending } = useSession();
-  const signedIn = Boolean(data?.session);
+  const signedIn = Boolean(data);
   useEffect(() => {
     if (isPending) return;
     let pending = false;

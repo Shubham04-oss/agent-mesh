@@ -1,21 +1,29 @@
 import type { Page, Route } from "@playwright/test";
+import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
 
 /**
- * A small in-page fake of the cloud worker's API: Better Auth's endpoints
- * (password, email code, sign-up + email verification) and the few app
- * endpoints the pages read. Codes are fixed: GOOD_CODE works, anything else
- * is INVALID_OTP. Existing and new emails get the same sign-up answer, as the
- * server gives with requireEmailVerification.
+ * A small in-page fake of the cloud worker's API, per the agreed WorkOS auth
+ * contract (`/api/auth/*`: JSON, errors as `{ error: { code, message, field? } }`)
+ * and the few app endpoints the pages read.
+ *
+ * - Codes are fixed: GOOD_CODE works, anything else is `invalid_code`.
+ * - Sign-up answers `verify_email` for new and existing emails alike.
+ * - A code sign-in for an email with no account creates it.
+ * - The reset token GOOD_TOKEN works; any other is `invalid_code`.
  */
-export const GOOD_CODE = "24681357";
+export const GOOD_CODE = "135792468024".slice(0, EMAIL_CODE_LENGTH);
+export const WRONG_CODE = "111122223333".slice(0, EMAIL_CODE_LENGTH);
 export const PASSWORD = "Correct-Horse-42!";
+export const GOOD_TOKEN = "reset_tok_good";
 
 export interface MockOptions {
-  /** Emails with an account (password PASSWORD). */
+  /** Emails with a verified account (password PASSWORD). */
   accounts?: string[];
-  /** Accounts whose email was never verified (sign-in answers 403 EMAIL_NOT_VERIFIED). */
+  /** Accounts whose email was never verified (password sign-in answers verify_email). */
   unverified?: string[];
-  /** Code send/verify routes answer 429 with this Retry-After (seconds). */
+  /** Accounts that have been through onboarding (`onboarded: true` on signed_in). */
+  onboarded?: string[];
+  /** Code send / resend / forgot routes answer 429 with this Retry-After (seconds). */
   rateLimitSeconds?: number;
   /** Start signed in. */
   signedIn?: boolean;
@@ -36,21 +44,12 @@ export interface MockApi {
   setOffline: (offline: boolean) => void;
 }
 
-const user = (email: string) => ({
-  id: "user_test",
-  email,
-  name: "Test User",
-  emailVerified: true,
-  image: null,
-  createdAt: "2026-01-01T00:00:00.000Z",
-  updatedAt: "2026-01-01T00:00:00.000Z",
-});
+const user = (email: string, name = "Test User") => ({ id: "user_test", email, name });
 
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockApi> {
-  const accounts = new Set([...(options.accounts ?? []), ...(options.unverified ?? [])]);
+  const verified = new Set(options.accounts ?? []);
   const unverified = new Set(options.unverified ?? []);
-  // Passwords given at sign-up, which verify-email must repeat.
-  const pendingPasswords = new Map<string, string>();
+  const onboarded = new Set(options.onboarded ?? []);
   let session: string | null = options.signedIn ? "ada@example.com" : null;
   let offline = Boolean(options.offline);
   const calls: MockApi["calls"] = [];
@@ -64,19 +63,22 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     ...options.agent,
   };
 
-  const json = (route: Route, status: number, body: unknown) =>
-    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  const json = (route: Route, status: number, body: unknown, headers?: Record<string, string>) =>
+    route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) });
+  const fail = (route: Route, status: number, code: string, message: string, field?: string) =>
+    json(route, status, { error: { code, message, ...(field ? { field } : {}) } });
   const tooMany = (route: Route) =>
     route.fulfill({
       status: 429,
       contentType: "application/json",
       headers: { "retry-after": String(options.rateLimitSeconds) },
-      body: JSON.stringify({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }),
+      body: JSON.stringify({ error: { code: "rate_limited", message: "Too many requests" } }),
     });
-  const signIn = (route: Route, email: string) => {
+  const signedIn = (route: Route, email: string) => {
     session = email;
-    return json(route, 200, { token: "tok_test", redirect: false, user: user(email) });
+    return json(route, 200, { status: "signed_in", user: user(email), onboarded: onboarded.has(email) });
   };
+  const verifyEmail = (route: Route, email: string) => json(route, 200, { status: "verify_email", email });
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -92,41 +94,46 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (offline && path.startsWith("/auth/")) return route.abort("internetdisconnected");
 
     switch (path) {
-      case "/auth/get-session":
-        return json(route, 200, session ? { session: { id: "ses_test", userId: "user_test", activeOrganizationId: "org_test" }, user: user(session) } : null);
-      case "/auth/sign-in/email":
-        if (accounts.has(body.email) && body.password === PASSWORD) {
-          if (unverified.has(body.email)) {
-            pendingPasswords.set(body.email, PASSWORD);
-            return json(route, 403, { code: "EMAIL_NOT_VERIFIED", message: "Email not verified" });
-          }
-          return signIn(route, body.email);
-        }
-        // The same answer for a wrong password and an unknown email.
-        return json(route, 401, { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" });
-      case "/auth/email-otp/send-verification-otp":
-        if (options.rateLimitSeconds) return tooMany(route);
-        return json(route, 200, { success: true });
-      case "/auth/sign-in/email-otp":
-        if (body.otp === GOOD_CODE) return signIn(route, body.email);
-        return json(route, 400, { code: "INVALID_OTP", message: "Invalid OTP" });
-      case "/auth/sign-up/email":
-        if ((body.password ?? "").length > 128) return json(route, 400, { code: "PASSWORD_TOO_LONG", message: "Password too long" });
+      case "/auth/session":
+        return session ? json(route, 200, { user: user(session), organizationId: "org_test" }) : fail(route, 401, "unauthorized", "Not signed in");
+      case "/auth/sign-in/password":
+        if (body.password !== PASSWORD || !(verified.has(body.email) || unverified.has(body.email)))
+          // The same answer for a wrong password and an unknown email.
+          return fail(route, 401, "invalid_credentials", "Email or password is incorrect.");
+        if (unverified.has(body.email)) return verifyEmail(route, body.email);
+        return signedIn(route, body.email);
+      case "/auth/sign-up":
+        if ((body.password ?? "").length > 128) return fail(route, 400, "weak_password", "Use at most 128 characters.", "password");
+        if (body.password === "password1") return fail(route, 400, "weak_password", "This password is too common. Choose another.", "password");
         // Generic answer for new and existing emails alike; no session yet.
-        if (!accounts.has(body.email)) pendingPasswords.set(body.email, body.password);
-        return json(route, 200, { token: null, user: { ...user(body.email), emailVerified: false, name: body.name } });
-      case "/auth/email-otp/verify-email":
-        // The server requires the account's password along with the code.
-        if (!body.password || pendingPasswords.get(body.email) !== body.password)
-          return json(route, 400, { code: "INVALID_OTP", message: "Invalid OTP" });
-        if (body.otp === GOOD_CODE) {
-          session = body.email;
-          return json(route, 200, { status: true, token: "tok_test", user: user(body.email) });
-        }
-        return json(route, 400, { code: "INVALID_OTP", message: "Invalid OTP" });
+        if (!verified.has(body.email)) unverified.add(body.email);
+        return verifyEmail(route, body.email);
+      case "/auth/verify":
+        if (body.code !== GOOD_CODE) return fail(route, 401, "invalid_code", "Invalid code", "code");
+        unverified.delete(body.email);
+        verified.add(body.email);
+        return signedIn(route, body.email);
+      case "/auth/verify/resend":
+        if (options.rateLimitSeconds) return tooMany(route);
+        return verifyEmail(route, body.email);
+      case "/auth/code/send":
+        if (options.rateLimitSeconds) return tooMany(route);
+        return json(route, 200, { status: "code_sent" });
+      case "/auth/code/verify":
+        if (body.code !== GOOD_CODE) return fail(route, 401, "invalid_code", "Invalid code", "code");
+        // No account yet: the code proves the address, so it creates one.
+        verified.add(body.email);
+        return signedIn(route, body.email);
+      case "/auth/password/forgot":
+        if (options.rateLimitSeconds) return tooMany(route);
+        return json(route, 200, { status: "sent" });
+      case "/auth/password/reset":
+        if (body.token !== GOOD_TOKEN) return fail(route, 401, "invalid_code", "Invalid or expired link");
+        if ((body.password ?? "").length < 8) return fail(route, 400, "weak_password", "Use at least 8 characters.", "password");
+        return signedIn(route, "ada@example.com");
       case "/auth/sign-out":
         session = null;
-        return json(route, 200, { success: true });
+        return json(route, 200, { status: "signed_out" });
       case "/me/agent":
         if (!session) return json(route, 401, { error: "Unauthorized" });
         if (options.agentStatus) return json(route, options.agentStatus, { error: "No active organization" });

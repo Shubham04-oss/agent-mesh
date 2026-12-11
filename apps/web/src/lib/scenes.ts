@@ -76,6 +76,8 @@ export function sceneForPath(pathname: string): SceneSet | null {
   const path = pathname.replace(/\/+$/, "");
   if (path === "/sign-up") return "sign-up";
   if (path === "/sign-in/code") return "code";
+  // Password recovery is another "check your email" flow: the eclipse.
+  if (path === "/forgot-password" || path === "/reset-password") return "code";
   if (path === "/sign-in") return "sign-in";
   if (path === "/welcome") return "welcome";
   return null;

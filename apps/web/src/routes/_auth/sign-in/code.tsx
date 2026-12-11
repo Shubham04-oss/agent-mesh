@@ -7,18 +7,16 @@ import {
   delay,
 } from "../../../components/auth/auth-shell";
 import { linkClass } from "../../../components/auth/link";
-import { CodeStep, formatSeconds, useCountdown } from "../../../components/auth/code-step";
+import { CodeStep, aDigitCode, formatSeconds, useCountdown } from "../../../components/auth/code-step";
 import { Button, Field, Input } from "../../../components/ui";
-import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
-import { authCall, authClient, describeAuthError, type AuthError } from "../../../lib/auth-client";
+import { auth, describeAuthError } from "../../../lib/auth-client";
+import { enterAfterSignIn } from "../../../lib/after-sign-in";
 import { takeHandedOffEmail } from "../../../lib/email-handoff";
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import {
   isEmail,
   useRedirectIfSignedIn,
 } from "../../../lib/use-redirect-if-signed-in";
-import { launchWarp } from "../../../lib/warp";
-import { needsOnboarding } from "../../../lib/my-agent";
 
 export const Route = createFileRoute("/_auth/sign-in/code")({
   head: () => ({ meta: [{ title: "Sign in with a code · oryxa" }] }),
@@ -74,19 +72,15 @@ function SignInCodePage() {
             setBusy={setBusy}
             submitLabel="Sign in"
             onBack={() => setStep("email")}
-            verify={async (otp) => {
-              const { error } = await authCall(() => authClient.signIn.emailOtp({ email: email.trim(), otp }));
-              if (!error) rememberSignInMethod("code");
-              return error;
+            verify={async (code) => {
+              const result = await auth.verifyCode({ email: email.trim(), code });
+              if (!result.error) rememberSignInMethod("code");
+              return result;
             }}
-            resend={async () =>
-              (await authCall(() => authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: "sign-in" }))).error
-            }
-            // A code can create the account: a new agent goes to onboarding.
-            onVerified={async () => {
-              if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
-              await launchWarp(() => navigate({ to: "/", replace: true }));
-            }}
+            resend={async () => (await auth.sendCode(email.trim())).error}
+            // A code for an email with no account creates one (the code proves
+            // the address): a new account goes to onboarding.
+            onVerified={(result) => enterAfterSignIn(result, navigate)}
           />
         )
       }
@@ -123,13 +117,11 @@ function EmailStep({
       return;
     }
     setBusy(true);
-    const { error: sendError } = await authCall(() =>
-      authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: "sign-in" }),
-    );
+    const { error: sendError } = await auth.sendCode(email.trim());
     setBusy(false);
     if (sendError) {
       setError(describeAuthError(sendError));
-      if (sendError.status === 429) wait.restart((sendError as AuthError).retryAfter);
+      if (sendError.status === 429) wait.restart(sendError.retryAfter);
       inputRef.current?.focus();
       return;
     }
@@ -141,7 +133,7 @@ function EmailStep({
     <>
       <AuthHeading
         title="Sign in with a code"
-        sub={`We’ll email you an ${EMAIL_CODE_LENGTH}-digit code. No password needed.`}
+        sub={`We’ll email you ${aDigitCode()}. No password needed.`}
       />
       <form
         noValidate

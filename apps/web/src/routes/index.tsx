@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { avatarOf, type AvatarId } from "../lib/onboarding";
+import { auth, describeAuthError } from "../lib/auth-client";
 import type {
   AgentRuntimeType,
   ChatMessageRecord,
@@ -186,21 +187,21 @@ function PlaygroundPage() {
     [myAgentId, selectedAgentId, refreshApprovals, loadAgentHome, loadPersistedMessages],
   );
 
-  // Check existing Better Auth session on mount (only load org data once activeOrganizationId is set)
+  // Check the existing session on mount (only load org data once an organization is active)
   useEffect(() => {
-    fetch("/api/auth/get-session", { credentials: "include" })
+    fetch("/api/auth/session", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then(
         (
           data: {
             user?: { email: string };
-            session?: { activeOrganizationId?: string | null };
+            organizationId?: string | null;
           } | null,
         ) => {
-          if (!data?.user?.email || !data.session?.activeOrganizationId) setRouting(false);
+          if (!data?.user?.email || !data.organizationId) setRouting(false);
           if (data?.user?.email) {
             setAuthUser(data.user.email);
-            if (data.session?.activeOrganizationId) {
+            if (data.organizationId) {
               setAuthMsg(`Signed in as ${data.user.email}`);
               void refreshFleet(true);
             } else {
@@ -284,37 +285,28 @@ function PlaygroundPage() {
       const email = "alice@acme.local";
       const password = "playground-password-123";
 
-      let res = await fetch("/api/auth/sign-in/email", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
-      });
-
-      if (!res.ok) {
-        res = await fetch("/api/auth/sign-up/email", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ name: "Alice Founder", email, password }),
-        });
+      let { data, error } = await auth.signInWithPassword({ email, password });
+      if (error?.code === "invalid_credentials") {
+        // First run: create the dev account. Verification may still be needed.
+        const signUp = await auth.signUp({ name: "Alice Founder", email, password });
+        if (signUp.error) {
+          setAuthMsg(`Auth failed: ${describeAuthError(signUp.error)}`);
+          return;
+        }
+        ({ data, error } = await auth.signInWithPassword({ email, password }));
       }
-
-      if (!res.ok) {
-        setAuthMsg(`Auth failed (${res.status}): ${await res.text()}`);
+      if (error) {
+        setAuthMsg(`Auth failed: ${describeAuthError(error)}`);
+        return;
+      }
+      if (data?.status === "verify_email") {
+        setAuthMsg(`Verify ${email} first: open /sign-in and enter the emailed code.`);
         return;
       }
 
       await fetch("/api/dev/join-demo-org", {
         method: "POST",
         credentials: "include",
-      });
-
-      await fetch("/api/auth/organization/set-active", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ organizationId: "org-demo" }),
       });
 
       setAuthUser(email);

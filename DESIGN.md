@@ -238,7 +238,7 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
 | Springs, gestures, layout animation | `motion` | planned: auth motion is CSS; add `motion` with `MotionConfig reducedMotion="user"` for the first spring or drag |
 | Toasts | `sonner` (one `<Toaster />` in `__root.tsx`) | in use |
 | OTP input | Base UI `OTPField` (stable since 1.6) | in use; `input-otp` was dropped so we carry one primitive library |
-| Auth | `better-auth/react` + `emailOTPClient` | in use |
+| Auth | `lib/auth-client.ts`: `fetch` to the worker’s `/api/auth/*` (WorkOS behind it, our own pages) | in use |
 | Command palette | Base UI `Autocomplete` (documented command-palette example) first; `cmdk` only if it falls short (no release since 2025-03) | planned |
 | Mobile drawer | Base UI `Drawer` (swipe to dismiss, snap points) | planned; not vaul (unmaintained) |
 | Forms | `@tanstack/react-form` + `@tanstack/react-form-start` (Standard Schema, so Zod 4 plugs in; server validation for Start) | planned: auth forms are small `useState` forms today |

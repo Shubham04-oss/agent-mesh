@@ -5,11 +5,10 @@ import { CodeStep } from "../../../components/auth/code-step";
 import { GoogleButton } from "../../../components/auth/google-button";
 import { linkClass, quietLinkClass } from "../../../components/auth/link";
 import { Button, Divider, Field, Input, PasswordInput, Shake } from "../../../components/ui";
-import { authCall, authClient, describeAuthError, sendEmailVerificationCode, verifyEmailCode } from "../../../lib/auth-client";
+import { auth, describeAuthError, type SignedIn } from "../../../lib/auth-client";
+import { enterAfterSignIn } from "../../../lib/after-sign-in";
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../../lib/use-redirect-if-signed-in";
-import { launchWarp } from "../../../lib/warp";
-import { needsOnboarding } from "../../../lib/my-agent";
 import { handOffEmail } from "../../../lib/email-handoff";
 
 export const Route = createFileRoute("/_auth/sign-in/")({
@@ -22,10 +21,10 @@ type Errors = { email?: string; password?: string; pair?: string };
 type Step = "password" | "verify";
 
 /**
- * Password sign-in. An account whose email was never verified (403
- * EMAIL_NOT_VERIFIED, only after a correct password) gets a fresh code and
- * moves to the "Check your email" step; the password stays in memory for the
- * verification, which the server checks together with the code.
+ * Password sign-in. When the server answers `verify_email` (the account's
+ * email was never verified; it has emailed a code) the page moves to the
+ * "Check your email" step. The server holds the pending state, so the step
+ * only sends the email and the code.
  */
 function SignInPage() {
   const navigate = useNavigate();
@@ -34,16 +33,12 @@ function SignInPage() {
   const [email, setEmail] = useState("");
   const [sentAt, setSentAt] = useState(0);
   const otpRef = useRef<HTMLInputElement>(null);
-  const passwordRef = useRef("");
   // While signing in, the light-speed warp (not the redirect) takes us home.
   useRedirectIfSignedIn({ enabled: !busy });
 
-  // An agent not yet set up goes to onboarding (a scene change); everyone
-  // else keeps the button busy through the warp into the workspace.
-  const enter = async () => {
-    if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
-    await launchWarp(() => navigate({ to: "/", replace: true }));
-  };
+  // Not yet onboarded → /welcome (a scene change); everyone else keeps the
+  // button busy through the warp into the workspace.
+  const enter = (result: SignedIn) => enterAfterSignIn(result, navigate);
 
   return (
     <Steps order={["password", "verify"] as const} active={step} focusTarget={(key) => (key === "verify" ? otpRef.current : undefined)}>
@@ -55,8 +50,7 @@ function SignInPage() {
             busy={busy}
             setBusy={setBusy}
             onSignedIn={enter}
-            onUnverified={(password) => {
-              passwordRef.current = password;
+            onUnverified={() => {
               setSentAt(Date.now());
               setStep("verify");
             }}
@@ -72,15 +66,12 @@ function SignInPage() {
             submitLabel="Verify email"
             backLabel="Back to sign in"
             onBack={() => setStep("password")}
-            verify={async (otp) => {
-              const { error } = await verifyEmailCode({ email: email.trim(), otp, password: passwordRef.current });
-              if (!error) {
-                passwordRef.current = "";
-                rememberSignInMethod("email");
-              }
-              return error;
+            verify={async (code) => {
+              const result = await auth.verify({ email: email.trim(), code });
+              if (!result.error) rememberSignInMethod("email");
+              return result;
             }}
-            resend={async () => (await sendEmailVerificationCode(email.trim())).error}
+            resend={async () => (await auth.resendVerification(email.trim())).error}
             onVerified={enter}
           />
         )
@@ -101,9 +92,9 @@ function SignInForm({
   onEmailChange: (email: string) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
-  onSignedIn: () => Promise<void>;
-  /** The password was right but the email was never verified; a fresh code was sent. */
-  onUnverified: (password: string) => void;
+  onSignedIn: (result: SignedIn) => Promise<void>;
+  /** The email was never verified; the server emailed a code. */
+  onUnverified: () => void;
 }) {
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -123,29 +114,27 @@ function SignInForm({
     if (next.password) return passwordRef.current?.focus();
 
     setBusy(true);
-    const { error } = await authCall(() => authClient.signIn.email({ email: email.trim(), password }));
-    if (error?.code === "EMAIL_NOT_VERIFIED") {
-      const { error: sendError } = await sendEmailVerificationCode(email.trim());
-      setBusy(false);
-      if (sendError) {
-        setErrors({ password: describeAuthError(sendError) });
-        setAttempt((n) => n + 1);
-        return;
-      }
-      onUnverified(password);
-      return;
-    }
+    const { data, error } = await auth.signInWithPassword({ email: email.trim(), password });
     if (error) {
       setBusy(false);
-      const pair = error.code === "INVALID_EMAIL_OR_PASSWORD";
-      setErrors(pair ? { pair: describeAuthError(error) } : { password: describeAuthError(error) });
+      // The same answer for a wrong password and an unknown email; it shows
+      // under the password, with an offer to sign up.
+      const pair = error.code === "invalid_credentials";
+      const field = error.field === "email" ? "email" : "password";
+      setErrors(pair ? { pair: describeAuthError(error) } : { [field]: describeAuthError(error) });
       setAttempt((n) => n + 1);
-      passwordRef.current?.select();
+      if (field === "email" && !pair) emailRef.current?.focus();
+      else passwordRef.current?.select();
+      return;
+    }
+    if (data.status === "verify_email") {
+      setBusy(false);
+      onUnverified();
       return;
     }
     rememberSignInMethod("email");
     // The button stays busy through the warp; the workspace arrives out of it.
-    await onSignedIn();
+    await onSignedIn(data);
   }
 
   const clear = () => (errors.email || errors.password || errors.pair) && setErrors({});
@@ -190,7 +179,7 @@ function SignInForm({
             label="Password"
             id="sign-in-password"
             error={errors.password ?? errors.pair}
-            // Better Auth answers the same for a wrong password and an unknown
+            // The server answers the same for a wrong password and an unknown
             // email (so nobody can probe which emails have accounts); we never
             // say which. We always offer sign-up instead.
             errorAction={
@@ -226,6 +215,11 @@ function SignInForm({
             />
           </Field>
         </Shake>
+        <div className="-mt-2 flex justify-end">
+          <AuthLink to="/forgot-password" className={quietLinkClass} onNavigate={() => handOffEmail(email)}>
+            Forgot password?
+          </AuthLink>
+        </div>
         <Button type="submit" arrow loading={busy} loadingLabel="Signing in" className="enter-rise mt-1 w-full" style={delay(200)}>
           Sign in
         </Button>

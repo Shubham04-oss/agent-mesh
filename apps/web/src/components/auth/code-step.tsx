@@ -1,10 +1,16 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
 import { Button, Field, OtpInput } from "../ui";
-import { describeAuthError, type AuthError } from "../../lib/auth-client";
+import { describeAuthError, type AuthError, type AuthResult, type SignedIn } from "../../lib/auth-client";
 import { AuthHeading } from "./auth-shell";
 
 export const RESEND_SECONDS = 30;
+
+/** "a 6-digit code" / "an 8-digit code": the article follows how the number is said. */
+export function aDigitCode(digits: number = EMAIL_CODE_LENGTH): string {
+  const an = digits === 8 || digits === 11 || digits === 18 || String(digits).startsWith("8");
+  return `${an ? "an" : "a"} ${digits}-digit code`;
+}
 
 const textButtonClass =
   "rounded-[4px] font-medium text-ink outline-none hover:underline hover:underline-offset-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50";
@@ -40,12 +46,12 @@ export function CodeStep({
   submitLabel: ReactNode;
   backLabel?: string;
   onBack: () => void;
-  /** Checks the code with the server; returns the error, or null on success. */
-  verify: (code: string) => Promise<AuthError | null>;
+  /** Checks the code with the server. */
+  verify: (code: string) => Promise<AuthResult<SignedIn>>;
   /** Sends a new code; returns the error, or null. */
   resend: () => Promise<AuthError | null>;
   /** Runs after a good code; the button stays busy through it. */
-  onVerified: () => Promise<void>;
+  onVerified: (result: SignedIn) => Promise<void>;
 }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +75,7 @@ export function CodeStep({
       return;
     }
     setBusy(true);
-    const verifyError = await verify(value);
+    const { data, error: verifyError } = await verify(value);
     if (verifyError) {
       setBusy(false);
       // Rate limited: resend waits out the server's Retry-After too.
@@ -79,7 +85,7 @@ export function CodeStep({
       otpRef.current?.focus();
       return;
     }
-    await onVerified();
+    await onVerified(data);
   }
 
   async function onResend() {

@@ -6,12 +6,11 @@ import { GoogleButton } from "../../components/auth/google-button";
 import { linkClass } from "../../components/auth/link";
 import { PasswordMeter, scorePassword, strengthHelp } from "../../components/auth/password-strength";
 import { Button, Divider, Field, Input, PasswordInput } from "../../components/ui";
-import { authCall, authClient, describeAuthError, sendEmailVerificationCode, verifyEmailCode, type AuthError } from "../../lib/auth-client";
+import { auth, describeAuthError, type AuthError } from "../../lib/auth-client";
+import { enterAfterSignIn } from "../../lib/after-sign-in";
 import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
 import { takeHandedOffEmail } from "../../lib/email-handoff";
-import { needsOnboarding } from "../../lib/my-agent";
-import { launchWarp } from "../../lib/warp";
 
 export const Route = createFileRoute("/_auth/sign-up")({
   head: () => ({ meta: [{ title: "Create your account · oryxa" }] }),
@@ -21,14 +20,14 @@ export const Route = createFileRoute("/_auth/sign-up")({
 type Errors = { name?: string; email?: string; password?: string; form?: string };
 type Step = "form" | "verify";
 
-const MIN_PASSWORD = 8; // Better Auth's default minPasswordLength
+const MIN_PASSWORD = 8; // the client-side floor; the server may ask for more (weak_password)
 
 /**
  * Sign-up, then email verification. The server answers sign-up the same way
- * whether or not the email already has an account (Better Auth's generic
- * response with requireEmailVerification), and no session exists until the
- * emailed code is checked. So the next step is always "Check your email",
- * for new and existing emails alike.
+ * whether or not the email already has an account (always `verify_email`),
+ * and no session exists until the emailed code is checked. So the next step
+ * is always "Check your email", for new and existing emails alike. The
+ * server holds the pending sign-up; the code step sends only email + code.
  */
 function SignUpPage() {
   const navigate = useNavigate();
@@ -37,9 +36,6 @@ function SignUpPage() {
   const [busy, setBusy] = useState(false);
   const [sentAt, setSentAt] = useState(0);
   const otpRef = useRef<HTMLInputElement>(null);
-  // The server checks the code together with the account's password. It is
-  // held in memory for this step only: never in the URL or storage.
-  const passwordRef = useRef("");
   useRedirectIfSignedIn({ enabled: !busy });
 
   return (
@@ -51,8 +47,7 @@ function SignUpPage() {
             onEmailChange={setEmail}
             busy={busy}
             setBusy={setBusy}
-            onSent={(password) => {
-              passwordRef.current = password;
+            onSent={() => {
               setSentAt(Date.now());
               setStep("verify");
             }}
@@ -67,21 +62,15 @@ function SignUpPage() {
             setBusy={setBusy}
             submitLabel="Verify email"
             onBack={() => setStep("form")}
-            verify={async (otp) => {
-              const { error } = await verifyEmailCode({ email: email.trim(), otp, password: passwordRef.current });
-              if (!error) {
-                passwordRef.current = "";
-                rememberSignInMethod("email");
-              }
-              return error;
+            verify={async (code) => {
+              const result = await auth.verify({ email: email.trim(), code });
+              if (!result.error) rememberSignInMethod("email");
+              return result;
             }}
-            resend={async () => (await sendEmailVerificationCode(email.trim())).error}
+            resend={async () => (await auth.resendVerification(email.trim())).error}
             // A new account sets up its agent first (a scene change to /welcome);
             // the light-speed jump comes at the end of onboarding.
-            onVerified={async () => {
-              if (await needsOnboarding()) return void navigate({ to: "/welcome", replace: true });
-              await launchWarp(() => navigate({ to: "/", replace: true }));
-            }}
+            onVerified={(result) => enterAfterSignIn(result, navigate)}
           />
         )
       }
@@ -92,10 +81,9 @@ function SignUpPage() {
 /** Where a server error belongs: its own field, or the form as a whole. */
 function routeSignUpError(error: AuthError): Errors {
   const message = describeAuthError(error);
-  const code = error.code ?? "";
-  if (code.startsWith("PASSWORD") || code === "INVALID_PASSWORD") return { password: message };
-  if (code === "INVALID_EMAIL") return { email: message };
-  if (code.includes("NAME")) return { name: message };
+  if (error.field === "password" || error.code === "weak_password") return { password: message };
+  if (error.field === "email" || error.code === "invalid_email") return { email: message };
+  if (error.field === "name") return { name: message };
   return { form: message };
 }
 
@@ -110,7 +98,7 @@ function SignUpForm({
   onEmailChange: (email: string) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
-  onSent: (password: string) => void;
+  onSent: () => void;
 }) {
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -146,10 +134,10 @@ function SignUpForm({
     if (next.password) return passwordRef.current?.focus();
 
     setBusy(true);
-    const { error } = await authCall(() => authClient.signUp.email({ name: name.trim(), email: email.trim(), password }));
+    const { error } = await auth.signUp({ name: name.trim(), email: email.trim(), password });
     setBusy(false);
     // The same answer for a new and an existing email: always check your email.
-    if (error && !error.code?.startsWith("USER_ALREADY_EXISTS")) {
+    if (error) {
       const routed = routeSignUpError(error);
       setAttempt((n) => n + 1);
       setErrors(routed);
@@ -158,7 +146,7 @@ function SignUpForm({
       else if (routed.password) passwordRef.current?.focus();
       return;
     }
-    onSent(password);
+    onSent();
   }
 
   return (
