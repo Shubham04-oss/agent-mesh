@@ -108,6 +108,7 @@ Sources: tokens live in `apps/web/src/styles/tokens.css` (color, surface, radius
   Need a new one? Draw it there in that style; don't add an icon library.
   Why: one stroke language across the product (better-ui).
 - **Logos:** `public/brand/oryxa-mark-night.svg` (on dark), `oryxa-mark-light.svg` (on light), `oryxa-app-icon.svg` (the favicon). In React use `<OryxaMark>` / `<OryxaLogo>` (`components/auth/logo.tsx`): the ring takes `currentColor` and the square stays brand gold.
+- **No status or indicator dots.** That means no online, connected or running dots, no "needs you" dots, and no unread or round count badges (owner's rule). Where a dot would carry meaning, use words ("Needs you", "Connected") or a warm text colour. Spinners are a thin arc (`SpinnerIcon`), never an orbiting dot. An agent's moon is its avatar, not a status marker.
 
 ## Inputs and forms
 

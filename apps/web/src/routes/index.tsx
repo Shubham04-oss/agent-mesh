@@ -537,7 +537,7 @@ function PlaygroundPage() {
         <span>{authMsg}</span>
         <span style={{ color: wsConnected ? "#3fb950" : "#8b949e" }}>
           DO WebSocket ({selectedAgentId}):{" "}
-          {wsConnected ? "● LIVE" : "reconnecting..."}
+          {wsConnected ? "Live" : "reconnecting..."}
         </span>
       </div>
 
@@ -584,7 +584,7 @@ function PlaygroundPage() {
                 <span style={{ color: isMine ? "#3fb950" : "#8b949e", fontWeight: isMine ? 700 : 400 }}>
                   {isMine ? "★ MY CENTRAL AGENT" : agent.kind.toUpperCase()}
                 </span>
-                <span style={{ color: "#a371f7" }}>● ALWAYS-ON WEB</span>
+                <span style={{ color: "#a371f7" }}>ALWAYS-ON WEB</span>
               </div>
               <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
                 {agent.avatar ? <AgentMoon avatar={agent.avatar} /> : null}
