@@ -33,6 +33,7 @@ import {
   writeAgentHomeFile,
 } from "./mastra/home.js";
 import { runMastraTurn } from "./mastra/runner.js";
+import { checkMcpRequest, settleToolApproval } from "./tool-approvals.js";
 import { AgentRoutineWorkflow } from "./workflows/agent-routine.js";
 
 const app = new Hono<{
@@ -721,7 +722,8 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
     if (existing.status !== "pending") return { alreadyDecided: true as const, existing };
 
     const decidedAt = new Date();
-    await db
+    // Only the request that moves it out of `pending` decides (and may replay a held tool call).
+    const [won] = await db
       .update(schema.approvals)
       .set({
         status: parsed.data.decision,
@@ -732,8 +734,11 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
         and(
           eq(schema.approvals.id, approvalId),
           eq(schema.approvals.organizationId, organizationId),
+          eq(schema.approvals.status, "pending"),
         ),
-      );
+      )
+      .returning({ id: schema.approvals.id });
+    if (!won) return { alreadyDecided: true as const, existing };
 
     await db.insert(schema.auditLogs).values({
       id: `aud_${crypto.randomUUID()}`,
@@ -759,6 +764,13 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
     return c.json({ error: "Approval already decided", status: updated.existing.status }, 409);
   }
 
+  const outcome = await settleToolApproval(
+    c.env,
+    updated.existing,
+    parsed.data.decision,
+    userId,
+    parsed.data.note,
+  );
   const actor = c.env.AGENT_ACTOR.get(
     c.env.AGENT_ACTOR.idFromName(updated.existing.agentId),
   );
@@ -768,12 +780,14 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
     decision: parsed.data.decision,
     decidedByUserId: userId,
     note: parsed.data.note,
+    ...(outcome ? { outcome } : {}),
   });
 
   return c.json({
     ok: true,
     approvalId,
     decision: parsed.data.decision,
+    ...(outcome ? { outcome } : {}),
   });
 });
 
@@ -926,9 +940,7 @@ app.post("/api/composio/webhooks", async (c) => {
 
 // Composio MCP proxy for local daemons: the project API key (session.mcp.headers) is added
 // here and never reaches daemons or agent VMs. Outside /api, so daemon-token auth only.
-// ponytail: tools/call requests pass through without checking agents.approval_policy. The
-// follow-up classifies the Composio tool slug here (and in the cloud agent's tools), creates
-// an approvals row, and replays the approved call with an idempotencyKey.
+// Every tools/call passes the approval gate (agents.approval_policy) before it is forwarded.
 const composioMcpCache = new Map<string, { url: string; headers: Record<string, string> }>();
 const COMPOSIO_MCP_CACHE_MAX = 500;
 const MCP_MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -957,6 +969,8 @@ app.all(
 
   const method = c.req.method;
   const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
+  const held = await checkMcpRequest(c.env, composio, { organizationId: agentOrgId, agentId }, body);
+  if (held) return c.json(held.response, held.status);
   const send = async (forceNew: boolean) => {
     let mcp = forceNew ? undefined : composioMcpCache.get(agentId);
     if (!mcp) {

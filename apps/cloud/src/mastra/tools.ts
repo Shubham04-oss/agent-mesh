@@ -1,9 +1,9 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
-import { schema } from "@agent-mesh/db";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
 import { withDb } from "../auth.js";
 import type { Env } from "../env.js";
+import { createPendingApproval } from "../tool-approvals.js";
 import { requireMeshContext } from "./context.js";
 import {
   agentHomePrefix,
@@ -416,67 +416,18 @@ export const requestHumanApprovalTool = createTool({
     const { env, organizationId, agentId, threadId, taskId } =
       requireMeshContext(requestContext);
 
+    // Never TOOL_APPROVAL_PREFIX: this payload is model-written, so approving it must not replay anything.
     const approvalId = `appr_${crypto.randomUUID()}`;
-
-    await withDb(env, async (db) => {
-      // Ensure lightweight thread + task ledger rows exist so FK constraints hold cleanly.
-      await db
-        .insert(schema.threads)
-        .values({
-          id: threadId,
-          organizationId,
-          agentId,
-          title: action.slice(0, 80),
-          doKey: agentId,
-          lastMessagePreview: reason.slice(0, 140),
-        })
-        .onConflictDoNothing();
-
-      await db
-        .insert(schema.tasks)
-        .values({
-          id: taskId,
-          organizationId,
-          threadId,
-          targetAgentId: agentId,
-          status: "waiting_for_approval",
-          prompt: action,
-        })
-        .onConflictDoNothing();
-
-      await db.insert(schema.approvals).values({
-        id: approvalId,
-        organizationId,
-        taskId,
-        agentId,
-        action,
-        reason,
-        payload: payload ?? null,
-        status: "pending",
-      });
-
-      await db.insert(schema.auditLogs).values({
-        id: `aud_${crypto.randomUUID()}`,
-        organizationId,
-        actorAgentId: agentId,
-        action: "approval.requested",
-        resourceType: "approval",
-        resourceId: approvalId,
-        metadata: { taskId, action, reason },
-      });
-    });
-
-    const stub = env.AGENT_ACTOR.get(env.AGENT_ACTOR.idFromName(agentId));
-    await stub.notifyApprovalRequest({
-      type: "approval.request",
+    await createPendingApproval(env, {
       approvalId,
-      taskId,
+      organizationId,
       agentId,
+      threadId,
+      taskId,
       action,
       reason,
-      payload,
+      payload: payload ?? null,
     });
-
     return { approvalId, status: "pending" as const };
   },
 });

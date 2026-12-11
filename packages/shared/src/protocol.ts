@@ -158,6 +158,8 @@ export const ApprovalResolveFrameSchema = z.object({
   decision: z.enum(["approved", "rejected"]),
   decidedByUserId: z.string().min(1),
   note: z.string().optional(),
+  /** For a held tool call: what the approved replay returned, or the rejection. */
+  outcome: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const HeartbeatFrameSchema = z.object({

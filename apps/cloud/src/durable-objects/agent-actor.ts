@@ -230,20 +230,8 @@ export class AgentActorDO extends DurableObject<Env> {
     frame: TaskDispatchFrame,
   ): Promise<{ delivered: boolean; queued: boolean; duplicate?: boolean }> {
     const now = Date.now();
-    if (frame.idempotencyKey) {
-      const seen = this.sql
-        .exec("SELECT 1 FROM seen_idempotency_keys WHERE idempotency_key = ?", frame.idempotencyKey)
-        .toArray();
-      if (seen.length > 0) {
-        return { delivered: false, queued: false, duplicate: true };
-      }
-      // TODO: keys are kept forever; add TTL pruning if DO storage grows.
-      this.sql.exec(
-        "INSERT INTO seen_idempotency_keys (idempotency_key, task_id, created_at) VALUES (?, ?, ?)",
-        frame.idempotencyKey,
-        frame.taskId,
-        now,
-      );
+    if (frame.idempotencyKey && !this.claimKey(frame.idempotencyKey, frame.taskId, now)) {
+      return { delivered: false, queued: false, duplicate: true };
     }
     this.upsertSession(frame.threadId, frame.provider, frame.model ?? null, null, now);
     this.sql.exec(
@@ -287,6 +275,26 @@ export class AgentActorDO extends DurableObject<Env> {
     }
 
     return { delivered: false, queued: true };
+  }
+
+  /** Records an idempotency key for this agent; false when it was already claimed (e.g. an approved tool call already replayed). */
+  async claimIdempotencyKey(key: string, taskId: string): Promise<boolean> {
+    return this.claimKey(key, taskId, Date.now());
+  }
+
+  private claimKey(key: string, taskId: string, now: number): boolean {
+    const seen = this.sql
+      .exec("SELECT 1 FROM seen_idempotency_keys WHERE idempotency_key = ?", key)
+      .toArray();
+    if (seen.length > 0) return false;
+    // TODO: keys are kept forever; add TTL pruning if DO storage grows.
+    this.sql.exec(
+      "INSERT INTO seen_idempotency_keys (idempotency_key, task_id, created_at) VALUES (?, ?, ?)",
+      key,
+      taskId,
+      now,
+    );
+    return true;
   }
 
   /** Composio tool-router session id for this agent (the Worker holds the project key, not the DO). */
