@@ -275,7 +275,7 @@ export const dispatchToAgentTool = createTool({
 export const getThreadHistoryTool = createTool({
   id: "get-thread-history",
   description:
-    "Inspect recent chat messages and tool activity from an agent thread in the current organization.",
+    "Inspect recent chat messages and tool activity from one of your own threads (pass your own agent id).",
   inputSchema: z.object({
     agentId: z.string().min(1),
     threadId: z.string().min(1),
@@ -296,7 +296,13 @@ export const getThreadHistoryTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ agentId: targetAgentId, threadId, limit }, { requestContext }) => {
-    const { env, organizationId } = requireMeshContext(requestContext);
+    const { env, organizationId, agentId } = requireMeshContext(requestContext);
+
+    // Only this agent's own threads: another member's personal agent holds their private chats.
+    // Reading a teammate's threads would need an agent_grants check (follow-up).
+    if (targetAgentId !== agentId) {
+      return { ok: false, error: "Access denied: you can only read your own threads." };
+    }
 
     const belongs = await withDb(env, async (db) => {
       const row = await db.query.agents.findFirst({
@@ -336,7 +342,7 @@ export const getThreadHistoryTool = createTool({
 export const triggerRoutineTool = createTool({
   id: "trigger-routine",
   description:
-    "Start a durable Cloudflare Workflow routine for an agent in the current organization.",
+    "Start one of your own durable Cloudflare Workflow routines (targetAgentId must be your own agent id).",
   inputSchema: z.object({
     routineId: z.string().min(1),
     targetAgentId: z.string().min(1),
@@ -352,7 +358,16 @@ export const triggerRoutineTool = createTool({
     { routineId, targetAgentId, prompt, offlinePolicy },
     { requestContext },
   ) => {
-    const { env, organizationId } = requireMeshContext(requestContext);
+    const { env, organizationId, agentId, hopDepth } = requireMeshContext(requestContext);
+
+    // A routine runs as its target agent at hopDepth 0, so a peer request or another agent's id
+    // would escape memory boundaries. Cross-agent routines would need an agent_grants check (follow-up).
+    if (hopDepth > 0) {
+      return { ok: false, error: "Routine denied: teammate requests cannot start routines." };
+    }
+    if (targetAgentId !== agentId) {
+      return { ok: false, error: "Routine denied: you can only start your own routines." };
+    }
 
     const belongs = await withDb(env, async (db) => {
       const row = await db.query.agents.findFirst({

@@ -6,8 +6,10 @@ import {
   MEMORY_EMBEDDING_MODEL,
   recallTool,
   rememberTool,
+  getThreadHistoryTool,
   runCodeTool,
   sandboxExecTool,
+  triggerRoutineTool,
   sandboxWriteFileTool,
   searchDocumentsTool,
 } from "./tools.js";
@@ -105,6 +107,35 @@ describe("owner turn flag", () => {
     expect(
       requireMeshContext(createMeshRequestContext(env, { ...base, hopDepth: 1, isOwnerTurn: true })).isOwnerTurn,
     ).toBe(false);
+  });
+});
+
+describe("cross-agent access", () => {
+  // Bob's agent, on Bob's own owner turn, must not reach Alice's personal agent.
+  const bobTurn = () => ctx(baseEnv(), { agentId: "agent-bob" });
+
+  it("getThreadHistory refuses another agent's threads before touching storage", async () => {
+    const res = await getThreadHistoryTool.execute!(
+      { agentId: "agent-alice", threadId: "default-cloud-thread", limit: 20 },
+      bobTurn(),
+    );
+    expect(res).toEqual({ ok: false, error: "Access denied: you can only read your own threads." });
+  });
+
+  it("triggerRoutine refuses another agent's id and any teammate request", async () => {
+    const env = baseEnv({ AGENT_ROUTINE_WORKFLOW: { create: vi.fn() } as never });
+    const input = { routineId: "r1", prompt: "summarize", offlinePolicy: "cloud_fallback" as const };
+    const other = await triggerRoutineTool.execute!(
+      { ...input, targetAgentId: "agent-alice" },
+      ctx(env, { agentId: "agent-bob" }),
+    );
+    expect(other).toEqual({ ok: false, error: "Routine denied: you can only start your own routines." });
+    const peer = await triggerRoutineTool.execute!(
+      { ...input, targetAgentId: "agent-alice" },
+      ctx(env, { agentId: "agent-alice", hopDepth: 1 }),
+    );
+    expect(peer).toMatchObject({ ok: false, error: expect.stringMatching(/teammate/) });
+    expect((env.AGENT_ROUTINE_WORKFLOW as unknown as { create: ReturnType<typeof vi.fn> }).create).not.toHaveBeenCalled();
   });
 });
 
