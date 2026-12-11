@@ -644,6 +644,66 @@ describe.skipIf(!DATABASE_URL)("WorkOS auth against Postgres", () => {
     expect(await db.select().from(schema.member).where(eq(schema.member.id, membership.id))).toEqual([]);
   });
 
+  it("approval decisions: concurrent approves replay a held tool call once; reject runs nothing", async () => {
+    const claims: string[] = [];
+    const actor = {
+      fetch: async () => Response.json({ ok: true, actor: "stub" }),
+      claimIdempotencyKey: async (key: string) => (claims.includes(key) ? false : (claims.push(key), true)),
+      recordCloudTurn: async () => ({ messageId: "m" }),
+      notifyApprovalResolved: async () => {},
+    };
+    const env2 = testEnv({ AGENT_ACTOR: { idFromName: (name: string) => name, get: () => actor } } as unknown as Partial<Env>);
+    const owner = new Client(env2);
+    await signInWithCode(owner, freshEmail("approver"));
+    const agent = (await jsonOf(await owner.get("/api/me/agent"))).agent as { id: string; organizationId: string };
+
+    // A call the gate held, as gateToolCall + createPendingApproval store it.
+    async function held(label: string) {
+      const approvalId = `appr_tool_${label}_${RUN}_${n++}`;
+      const threadId = `thr_${approvalId}`;
+      const taskId = `task_${approvalId}`;
+      await db.insert(schema.threads).values({ id: threadId, organizationId: agent.organizationId, agentId: agent.id, title: "t", doKey: agent.id });
+      await db.insert(schema.tasks).values({ id: taskId, organizationId: agent.organizationId, threadId, targetAgentId: agent.id, status: "waiting_for_approval", prompt: "GMAIL_SEND_EMAIL" });
+      await db.insert(schema.approvals).values({
+        id: approvalId,
+        organizationId: agent.organizationId,
+        taskId,
+        agentId: agent.id,
+        action: "GMAIL_SEND_EMAIL",
+        reason: "held",
+        payload: {
+          kind: "composio_tool_call",
+          source: "cloud_agent",
+          toolSlug: "GMAIL_SEND_EMAIL",
+          arguments: { to: "bob@example.test" },
+          toolClass: "external",
+          approvalPolicy: "external_actions",
+          idempotencyKey: `toolcall_${approvalId}`,
+          threadId,
+          taskId,
+        },
+      });
+      return { approvalId, taskId };
+    }
+    const taskStatus = async (taskId: string) => (await db.select().from(schema.tasks).where(eq(schema.tasks.id, taskId)))[0]!.status;
+    const audits = (approvalId: string) => db.select().from(schema.auditLogs).where(eq(schema.auditLogs.resourceId, approvalId));
+
+    const a = await held("approve");
+    const decide = () => owner.post(`/api/approvals/${a.approvalId}/decide`, { decision: "approved" });
+    const statuses = (await Promise.all([decide(), decide()])).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 409]);
+    expect(claims).toEqual([`toolcall_${a.approvalId}`]);
+    expect((await audits(a.approvalId)).map((r) => r.action).sort()).toEqual(["approval.approved", "approval.replayed"]);
+    // No COMPOSIO_API_KEY here, so the one replay failed after claiming its key: the task is failed.
+    expect(await taskStatus(a.taskId)).toBe("failed");
+
+    const r = await held("reject");
+    const rejected = await owner.post(`/api/approvals/${r.approvalId}/decide`, { decision: "rejected", note: "No" });
+    expect(await jsonOf(rejected)).toMatchObject({ ok: true, outcome: { status: "rejected", note: "No" } });
+    expect(claims).toHaveLength(1);
+    expect(await taskStatus(r.taskId)).toBe("cancelled");
+  });
+
   it("development sign-in works only when ENVIRONMENT is exactly development", async () => {
     const dev = new Client(testEnv({ ENVIRONMENT: "development", WORKOS_API_KEY: undefined }));
     expect(await jsonOf(await dev.post("/api/dev/sign-in", { email: freshEmail("dev"), name: "Dev" }))).toMatchObject({ status: "signed_in", user: { name: "Dev" } });

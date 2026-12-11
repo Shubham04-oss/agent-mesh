@@ -124,12 +124,27 @@ describe("Mastra cloud agent runtime", () => {
         toolName: null,
         createdAt: 4,
       },
+      {
+        id: "5",
+        threadId: "t1",
+        taskId: "k1",
+        role: "system",
+        senderAgentId: "agent-system-triage",
+        kind: "text",
+        content: "Approval appr_tool_1 was rejected, so GMAIL_SEND_EMAIL did not run.",
+        toolName: "GMAIL_SEND_EMAIL",
+        createdAt: 5,
+      },
     ];
 
     expect(toConversationHistory(rows)).toEqual([
       { role: "user", content: "Hi" },
       { role: "assistant", content: "All 3 agents healthy." },
       { role: "user", content: "[From teammate agent agent-bob]\nMigration done." },
+      {
+        role: "user",
+        content: "[System notice]\nApproval appr_tool_1 was rejected, so GMAIL_SEND_EMAIL did not run.",
+      },
     ]);
   });
 
@@ -156,6 +171,8 @@ describe("Mastra cloud agent runtime", () => {
     expect(always).toMatch(/before ANY action that changes anything/);
     expect(external).toMatch(/leaves the workspace/);
     expect(never).toMatch(/do NOT call `requestHumanApprovalTool`/);
+    // Composio calls are gated by the server, so the model must not ask twice.
+    expect(external).toMatch(/call that tool directly, never `requestHumanApprovalTool` first/);
     // No policy stored yet behaves like the default.
     expect(buildSystemInstructions({ agentId: "a" })).toBe(external);
   });

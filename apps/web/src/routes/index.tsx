@@ -52,6 +52,8 @@ interface ApprovalRecord {
   agentId: string;
   action: string;
   reason: string;
+  /** For a call held by the approval policy: the exact call that runs if approved. */
+  payload?: { arguments?: unknown } | null;
   status: "pending" | "approved" | "rejected";
   createdAt: string;
 }
@@ -795,9 +797,22 @@ function PlaygroundPage() {
                   fontSize: 13,
                 }}
               >
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <strong>{appr.action}</strong> · <code>{appr.agentId}</code> ·{" "}
                   <span style={{ color: "#9da7b3" }}>{appr.reason}</span>
+                  {appr.payload?.arguments !== undefined && (
+                    <pre
+                      style={{
+                        margin: "6px 0 0",
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                        color: "#c9d1d9",
+                        fontSize: 12,
+                      }}
+                    >
+                      {JSON.stringify(appr.payload.arguments, null, 2).slice(0, 800)}
+                    </pre>
+                  )}
                 </div>
                 {appr.status === "pending" ? (
                   <div style={{ display: "flex", gap: 8 }}>
