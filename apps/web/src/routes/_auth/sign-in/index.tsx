@@ -4,7 +4,7 @@ import { AuthHeading, AuthLink, delay } from "../../../components/auth/auth-shel
 import { GoogleButton } from "../../../components/auth/google-button";
 import { linkClass, quietLinkClass } from "../../../components/auth/link";
 import { Button, Divider, Field, Input, PasswordInput, Shake } from "../../../components/ui";
-import { authClient, describeAuthError } from "../../../lib/auth-client";
+import { authCall, authClient, describeAuthError } from "../../../lib/auth-client";
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../../lib/warp";
@@ -41,7 +41,7 @@ function SignInPage() {
     if (next.password) return passwordRef.current?.focus();
 
     setBusy(true);
-    const { error } = await authClient.signIn.email({ email: email.trim(), password });
+    const { error } = await authCall(() => authClient.signIn.email({ email: email.trim(), password }));
     if (error) {
       setBusy(false);
       const pair = error.code === "INVALID_EMAIL_OR_PASSWORD";
@@ -68,7 +68,16 @@ function SignInPage() {
       <form noValidate onSubmit={onSubmit} className="flex flex-col gap-(--auth-gap)">
         {/* One error covers the pair, so both fields shake together. */}
         <Shake active={Boolean(errors.pair)} trigger={attempt} className="flex flex-col gap-(--auth-gap)">
-          <Field label="Email" error={errors.email} invalid={Boolean(errors.email || errors.pair)} errorKey={attempt} className="enter-rise" style={delay(150)}>
+          <Field
+            label="Email"
+            error={errors.email}
+            invalid={Boolean(errors.email || errors.pair)}
+            // The pair error shows under the password; the email points at it.
+            describedBy={errors.pair ? "sign-in-password-message" : undefined}
+            errorKey={attempt}
+            className="enter-rise"
+            style={delay(150)}
+          >
             <Input
               ref={emailRef}
               type="email"
@@ -86,6 +95,7 @@ function SignInPage() {
           </Field>
           <Field
             label="Password"
+            id="sign-in-password"
             error={errors.password ?? errors.pair}
             // Better Auth answers the same for a wrong password and an unknown
             // email (so nobody can probe which emails have accounts); we never
@@ -105,7 +115,7 @@ function SignInPage() {
             className="enter-rise"
             style={delay(175)}
             labelAside={
-              <AuthLink to="/sign-in/code" search={email ? { email: email.trim() } : {}} className={quietLinkClass}>
+              <AuthLink to="/sign-in/code" className={quietLinkClass} onNavigate={() => handOffEmail(email)}>
                 Email me a code instead
               </AuthLink>
             }

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { AuthHeading, AuthLink, delay } from "../../components/auth/auth-shell";
+import { AuthHeading, AuthLink, Steps, delay } from "../../components/auth/auth-shell";
+import { CodeStep } from "../../components/auth/code-step";
 import { GoogleButton } from "../../components/auth/google-button";
 import { linkClass } from "../../components/auth/link";
 import { PasswordMeter, scorePassword, strengthHelp } from "../../components/auth/password-strength";
 import { Button, Divider, Field, Input, PasswordInput } from "../../components/ui";
-import { authClient, describeAuthError } from "../../lib/auth-client";
+import { authCall, authClient, describeAuthError, type AuthError } from "../../lib/auth-client";
 import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../lib/warp";
@@ -16,31 +17,108 @@ export const Route = createFileRoute("/_auth/sign-up")({
   component: SignUpPage,
 });
 
-type Errors = { name?: string; email?: string; password?: string };
+type Errors = { name?: string; email?: string; password?: string; form?: string };
+type Step = "form" | "verify";
 
 const MIN_PASSWORD = 8; // Better Auth's default minPasswordLength
 
+/**
+ * Sign-up, then email verification. The server answers sign-up the same way
+ * whether or not the email already has an account (Better Auth's generic
+ * response with requireEmailVerification), and no session exists until the
+ * emailed code is checked. So the next step is always "Check your email",
+ * for new and existing emails alike.
+ */
 function SignUpPage() {
   const navigate = useNavigate();
+  const [step, setStep] = useState<Step>("form");
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sentAt, setSentAt] = useState(0);
+  const otpRef = useRef<HTMLInputElement>(null);
+  useRedirectIfSignedIn({ enabled: !busy });
+
+  return (
+    <Steps order={["form", "verify"] as const} active={step} focusTarget={(key) => (key === "verify" ? otpRef.current : undefined)}>
+      {(key) =>
+        key === "form" ? (
+          <SignUpForm
+            email={email}
+            onEmailChange={setEmail}
+            busy={busy}
+            setBusy={setBusy}
+            onSent={() => {
+              setSentAt(Date.now());
+              setStep("verify");
+            }}
+          />
+        ) : (
+          <CodeStep
+            otpRef={otpRef}
+            email={email.trim()}
+            active={step === "verify"}
+            sentAt={sentAt}
+            busy={busy}
+            setBusy={setBusy}
+            submitLabel="Verify email"
+            onBack={() => setStep("form")}
+            verify={async (otp) => {
+              const { error } = await authCall(() => authClient.emailOtp.verifyEmail({ email: email.trim(), otp }));
+              if (!error) rememberSignInMethod("email");
+              return error;
+            }}
+            resend={async () =>
+              (await authCall(() => authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: "email-verification" }))).error
+            }
+            onVerified={() => launchWarp(() => navigate({ to: "/", replace: true }))}
+          />
+        )
+      }
+    </Steps>
+  );
+}
+
+/** Where a server error belongs: its own field, or the form as a whole. */
+function routeSignUpError(error: AuthError): Errors {
+  const message = describeAuthError(error);
+  const code = error.code ?? "";
+  if (code.startsWith("PASSWORD") || code === "INVALID_PASSWORD") return { password: message };
+  if (code === "INVALID_EMAIL") return { email: message };
+  if (code.includes("NAME")) return { name: message };
+  return { form: message };
+}
+
+function SignUpForm({
+  email,
+  onEmailChange,
+  busy,
+  setBusy,
+  onSent,
+}: {
+  email: string;
+  onEmailChange: (email: string) => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  onSent: () => void;
+}) {
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  useRedirectIfSignedIn({ enabled: !busy });
 
   // An email typed on sign-in ("No account yet? Create one") carries over.
   useEffect(() => {
     const handedOff = takeHandedOffEmail();
-    if (handedOff) setEmail(handedOff);
+    if (handedOff) onEmailChange(handedOff);
+    // once, on arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function clear(key: keyof Errors) {
-    if (errors[key]) setErrors((x) => ({ ...x, [key]: undefined }));
+    if (errors[key] || errors.form) setErrors((x) => ({ ...x, [key]: undefined, form: undefined }));
   }
 
   async function onSubmit(event: FormEvent) {
@@ -57,26 +135,24 @@ function SignUpPage() {
     if (next.password) return passwordRef.current?.focus();
 
     setBusy(true);
-    const { error } = await authClient.signUp.email({ name: name.trim(), email: email.trim(), password });
-    if (error) {
-      setBusy(false);
-      const message = describeAuthError(error);
+    const { error } = await authCall(() => authClient.signUp.email({ name: name.trim(), email: email.trim(), password }));
+    setBusy(false);
+    // The same answer for a new and an existing email: always check your email.
+    if (error && !error.code?.startsWith("USER_ALREADY_EXISTS")) {
+      const routed = routeSignUpError(error);
       setAttempt((n) => n + 1);
-      if (error.code?.startsWith("PASSWORD")) {
-        setErrors({ password: message });
-        passwordRef.current?.focus();
-      } else {
-        setErrors({ email: message });
-        emailRef.current?.focus();
-      }
+      setErrors(routed);
+      if (routed.name) nameRef.current?.focus();
+      else if (routed.email) emailRef.current?.focus();
+      else if (routed.password) passwordRef.current?.focus();
       return;
     }
-    rememberSignInMethod("email");
-    await launchWarp(() => navigate({ to: "/", replace: true }));
+    setPassword("");
+    onSent();
   }
 
   return (
-    <div className="flex flex-col gap-(--auth-gap)">
+    <>
       <AuthHeading title="Create your account" sub="Free for your first crew. No card needed." />
       <GoogleButton label="Sign up with Google" className="enter-rise w-full" style={delay(80)} />
       <Divider className="enter-fade" style={delay(120)}>
@@ -108,7 +184,7 @@ function SignUpPage() {
             placeholder="you@company.com"
             value={email}
             onChange={(e) => {
-              setEmail(e.target.value);
+              onEmailChange(e.target.value);
               clear("email");
             }}
           />
@@ -130,6 +206,10 @@ function SignUpPage() {
             <PasswordMeter strength={scorePassword(password)} />
           </div>
         </Field>
+        {/* Errors that belong to no single field (server down, rate limit). */}
+        <p role="alert" className="text-[12.5px] leading-[18px] text-danger empty:hidden">
+          {errors.form ?? ""}
+        </p>
         <Button type="submit" arrow loading={busy} loadingLabel="Creating your account" className="enter-rise mt-1 w-full" style={delay(215)}>
           Create account
         </Button>
@@ -141,6 +221,6 @@ function SignUpPage() {
           Sign in
         </AuthLink>
       </p>
-    </div>
+    </>
   );
 }

@@ -90,13 +90,11 @@ export function AuthFrame({ pathname, children }: { pathname: string; children: 
 /** A link to another auth page that warms that page's scene picture on hover and focus. */
 export function AuthLink({
   to,
-  search,
   className,
   onNavigate,
   children,
 }: {
   to: "/sign-in" | "/sign-up" | "/sign-in/code";
-  search?: { email?: string };
   className?: string;
   /** Runs on click, before the route changes. */
   onNavigate?: () => void;
@@ -107,7 +105,7 @@ export function AuthLink({
     if (set) preloadScene(set);
   };
   return (
-    <Link to={to} search={search as never} className={className} onMouseEnter={warm} onFocus={warm} onTouchStart={warm} onClick={onNavigate}>
+    <Link to={to} className={className} onMouseEnter={warm} onFocus={warm} onTouchStart={warm} onClick={onNavigate}>
       {children}
     </Link>
   );
