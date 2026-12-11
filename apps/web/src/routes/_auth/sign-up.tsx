@@ -6,7 +6,7 @@ import { GoogleButton } from "../../components/auth/google-button";
 import { linkClass } from "../../components/auth/link";
 import { PasswordMeter, scorePassword, strengthHelp } from "../../components/auth/password-strength";
 import { Button, Divider, Field, Input, PasswordInput } from "../../components/ui";
-import { authCall, authClient, describeAuthError, type AuthError } from "../../lib/auth-client";
+import { authCall, authClient, describeAuthError, sendEmailVerificationCode, verifyEmailCode, type AuthError } from "../../lib/auth-client";
 import { rememberSignInMethod } from "../../lib/last-sign-in";
 import { isEmail, useRedirectIfSignedIn } from "../../lib/use-redirect-if-signed-in";
 import { launchWarp } from "../../lib/warp";
@@ -36,6 +36,9 @@ function SignUpPage() {
   const [busy, setBusy] = useState(false);
   const [sentAt, setSentAt] = useState(0);
   const otpRef = useRef<HTMLInputElement>(null);
+  // The server checks the code together with the account's password. It is
+  // held in memory for this step only: never in the URL or storage.
+  const passwordRef = useRef("");
   useRedirectIfSignedIn({ enabled: !busy });
 
   return (
@@ -47,7 +50,8 @@ function SignUpPage() {
             onEmailChange={setEmail}
             busy={busy}
             setBusy={setBusy}
-            onSent={() => {
+            onSent={(password) => {
+              passwordRef.current = password;
               setSentAt(Date.now());
               setStep("verify");
             }}
@@ -63,13 +67,14 @@ function SignUpPage() {
             submitLabel="Verify email"
             onBack={() => setStep("form")}
             verify={async (otp) => {
-              const { error } = await authCall(() => authClient.emailOtp.verifyEmail({ email: email.trim(), otp }));
-              if (!error) rememberSignInMethod("email");
+              const { error } = await verifyEmailCode({ email: email.trim(), otp, password: passwordRef.current });
+              if (!error) {
+                passwordRef.current = "";
+                rememberSignInMethod("email");
+              }
               return error;
             }}
-            resend={async () =>
-              (await authCall(() => authClient.emailOtp.sendVerificationOtp({ email: email.trim(), type: "email-verification" }))).error
-            }
+            resend={async () => (await sendEmailVerificationCode(email.trim())).error}
             onVerified={() => launchWarp(() => navigate({ to: "/", replace: true }))}
           />
         )
@@ -99,7 +104,7 @@ function SignUpForm({
   onEmailChange: (email: string) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
-  onSent: () => void;
+  onSent: (password: string) => void;
 }) {
   const nameRef = useRef<HTMLInputElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -147,8 +152,7 @@ function SignUpForm({
       else if (routed.password) passwordRef.current?.focus();
       return;
     }
-    setPassword("");
-    onSent();
+    onSent(password);
   }
 
   return (

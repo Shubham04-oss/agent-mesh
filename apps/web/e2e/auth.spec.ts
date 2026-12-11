@@ -120,6 +120,17 @@ test.describe("sign up", () => {
     expect(api.calls.some((c) => c.path === "/auth/email-otp/verify-email")).toBe(true);
   });
 
+  test("verification sends the sign-up password with the code, and keeps it out of the URL and storage", async ({ page }) => {
+    const api = await mockApi(page);
+    await signUp(page, "new@example.com");
+    expect(page.url()).not.toContain(encodeURIComponent(PASSWORD));
+    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+    expect(stored).not.toContain(PASSWORD);
+    await typeCode(page, GOOD_CODE);
+    await expect(page).toHaveURL(/\/(welcome)?$/, { timeout: 6000 });
+    expect(api.calls.find((c) => c.path === "/auth/email-otp/verify-email")?.body).toEqual({ email: "new@example.com", otp: GOOD_CODE, password: PASSWORD });
+  });
+
   test("an existing email gets exactly the same next step", async ({ page }) => {
     await mockApi(page, { accounts: [ADA] });
     await signUp(page, "fresh@example.com");
@@ -158,6 +169,52 @@ test.describe("sign up", () => {
     await expect(page.getByRole("alert").filter({ hasText: "We couldn’t reach oryxa" })).toBeVisible();
     await expect(page.getByLabel("Work email")).not.toHaveAttribute("aria-invalid", "true");
     await expect(page.getByRole("button", { name: "Create account" })).not.toHaveAttribute("aria-busy", "true");
+  });
+});
+
+test.describe("unverified accounts and rate limits", () => {
+  test("signing in to an unverified account sends a fresh code and verifies it", async ({ page }) => {
+    const api = await mockApi(page, { unverified: [ADA] });
+    await open(page, "/sign-in");
+    await page.getByLabel("Email").fill(ADA);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+    expect(api.calls.find((c) => c.path === "/auth/email-otp/send-verification-otp")?.body).toEqual({ email: ADA, type: "email-verification" });
+    await typeCode(page, GOOD_CODE);
+    await expect(page).toHaveURL(/\/(welcome)?$/, { timeout: 6000 });
+    expect(api.calls.find((c) => c.path === "/auth/email-otp/verify-email")?.body).toMatchObject({ email: ADA, password: PASSWORD });
+  });
+
+  test("a 429 on sending a code counts down Retry-After and holds the button", async ({ page }) => {
+    await mockApi(page, { rateLimitSeconds: 90 });
+    await open(page, "/sign-in/code");
+    await page.getByLabel("Email").fill(ADA);
+    await page.getByRole("button", { name: "Send code" }).click();
+    await expect(page.getByText("Too many tries. Try again in 2 minutes.")).toBeVisible();
+    const held = page.getByRole("button", { name: /Send again in 1:(29|30)/ });
+    await expect(held).toBeVisible();
+    await expect(held).toBeDisabled();
+  });
+
+  test("a 429 on resending a verification code holds resend for Retry-After", async ({ page }) => {
+    await mockApi(page);
+    await open(page, "/sign-up");
+    await page.getByLabel("Full name").fill("Ada");
+    await page.getByLabel("Work email").fill("new@example.com");
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+    // Let the normal 30s cooldown pass, then hit the limit on resend.
+    await page.clock.install();
+    await page.clock.fastForward(31_000);
+    await page.route("**/api/auth/email-otp/send-verification-otp", (route) =>
+      route.fulfill({ status: 429, headers: { "retry-after": "45" }, contentType: "application/json", body: "{}" }),
+    );
+    await page.getByRole("button", { name: "Resend code" }).click();
+    await expect(page.getByText("Too many tries. Try again in 45 seconds.")).toBeVisible();
+    await expect(page.getByText(/Resend code in 0:4[45]/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Resend code" })).toHaveCount(0);
   });
 });
 
