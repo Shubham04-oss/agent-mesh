@@ -11,6 +11,8 @@ const PORT = 5181;
 
 export default defineConfig({
   testDir: "./e2e",
+  // Screenshots have their own config and script (playwright.screens.config.ts).
+  testIgnore: "screens.spec.ts",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
