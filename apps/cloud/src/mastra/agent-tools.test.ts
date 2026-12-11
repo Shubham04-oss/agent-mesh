@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isAgentOwner } from "../agent-access.js";
 import type { Env } from "../env.js";
 import { createMeshRequestContext, requireMeshContext } from "./context.js";
 import {
@@ -39,6 +40,8 @@ function baseEnv(overrides: Partial<Env> = {}): Env {
     AGENT_ACTOR: {} as Env["AGENT_ACTOR"],
     AGENT_ROUTINE_WORKFLOW: {} as Env["AGENT_ROUTINE_WORKFLOW"],
     TRIGGERS_QUEUE: {} as Env["TRIGGERS_QUEUE"],
+    AUTH_RATE_LIMITER: {} as Env["AUTH_RATE_LIMITER"],
+    AUTH_LIMITER: {} as Env["AUTH_LIMITER"],
     AGENT_STORAGE: {} as Env["AGENT_STORAGE"],
     ...SECRETS,
     ...overrides,
@@ -88,6 +91,19 @@ function fakeAi() {
     run: vi.fn(async () => ({ data: [new Array(MEMORY_EMBEDDING_DIMENSIONS).fill(0.1)] })),
   };
 }
+
+describe("isAgentOwner (chat route's owner-turn decision)", () => {
+  it("is true only for the owner of a personal agent", () => {
+    const personal = { organizationId: "org-1", kind: "personal", ownerUserId: "user-alice" };
+    expect(isAgentOwner(personal, "user-alice")).toBe(true);
+    expect(isAgentOwner(personal, "user-bob")).toBe(false);
+    expect(isAgentOwner(personal, null)).toBe(false);
+    // Shared agents: every org member passes canAccessAgent, but nobody is their owner.
+    expect(isAgentOwner({ organizationId: "org-1", kind: "system", ownerUserId: null }, "user-alice")).toBe(false);
+    expect(isAgentOwner({ organizationId: "org-1", kind: "team", ownerUserId: "user-alice" }, "user-alice")).toBe(false);
+    expect(isAgentOwner(undefined, "user-alice")).toBe(false);
+  });
+});
 
 describe("owner turn flag", () => {
   it("is false unless the chat route sets it, and never true on a peer hop", () => {

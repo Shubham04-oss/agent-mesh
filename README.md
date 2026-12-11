@@ -25,6 +25,7 @@ templates/
 
 ```bash
 cp .env.example .env
+cp .env.example apps/cloud/.dev.vars   # read by `wrangler dev`; keeps ENVIRONMENT=development locally
 pnpm install
 pnpm typecheck
 pnpm test
@@ -44,7 +45,7 @@ The personal cloud agent (`apps/cloud/src/mastra/tools.ts`) has four optional to
 `pnpm dev:cloud` runs `wrangler dev --local`, which needs neither Docker nor a Cloudflare login. Locally, `runCodeTool` works, the Linux sandbox is off (`dev.enable_containers: false`; set it to `true` with Docker running to try it), and Workers AI, Vectorize and AI Search report "not configured" or unsupported.
 
 1. **Code** (`runCodeTool`): runs model-written JavaScript in a throwaway [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) (`worker_loaders` binding `LOADER`). The Dynamic Worker gets no `env`, has no network (`globalOutbound: null`), is limited to 1 s of CPU, and the tool gives up after 10 s. Nothing to provision.
-2. **Linux sandbox** (`sandboxExecTool`, `sandboxWriteFileTool`): one `AgentSandbox` Durable Object, and so one container, per `agentId`. It starts the Cloudflare-managed `cloudflare/debian-trixie` image (Node.js 24) with no env and no internet, so there is no Dockerfile and `wrangler deploy` does not need Docker. Commands run under `timeout`. Files in `/workspace` last while the agent keeps working: the container stops about 10 minutes after the last call, and an idle container is billed until then. The `v2` migration creates the class. Containers with the `durable_object` scheduling policy are in public beta.
+2. **Linux sandbox** (`sandboxExecTool`, `sandboxWriteFileTool`): one `AgentSandbox` Durable Object, and so one container, per `agentId`. It starts the Cloudflare-managed `cloudflare/debian-trixie` image (Node.js 24) with no env and no internet, so there is no Dockerfile and `wrangler deploy` does not need Docker. Commands run under `timeout`. Files in `/workspace` last while the agent keeps working: the container stops about 10 minutes after the last call, and an idle container is billed until then. The `v3` migration creates the class. Containers with the `durable_object` scheduling policy are in public beta.
 3. **Vector memory** (`rememberTool`, `recallTool`): Workers AI `@cf/qwen/qwen3-embedding-0.6b` (1024 dimensions), always called with `gateway: { id: CF_AI_GATEWAY_ID }` (`mandate`), and Vectorize. Every query filters on the vector's `agentId` metadata; this avoids namespaces, which are capped at 50,000 per index. Create the metadata index **before the first memory is written**, because vectors stored earlier are never filterable. New vectors become searchable after a short background delay.
    ```bash
    cd apps/cloud

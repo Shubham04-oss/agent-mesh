@@ -14,6 +14,10 @@
         "class_name": "AgentActorDO"
       },
       {
+        "name": "AUTH_LIMITER",
+        "class_name": "AuthLimiterDO"
+      },
+      {
         "name": "AGENT_SANDBOX",
         "class_name": "AgentSandbox"
       }
@@ -26,6 +30,10 @@
     },
     {
       "tag": "v2",
+      "new_sqlite_classes": ["AuthLimiterDO"]
+    },
+    {
+      "tag": "v3",
       "new_sqlite_classes": ["AgentSandbox"]
     }
   ],
@@ -95,6 +103,21 @@
       "bucket_name": "agent-mesh-homes"
     }
   ],
+  // Rate limits email sign-in code requests and attempts (per IP and per email).
+  "ratelimits": [
+    {
+      "name": "AUTH_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 5, "period": 60 }
+    }
+  ],
+  // Uncomment once your domain is onboarded to Cloudflare Email Service, and set EMAIL_FROM
+  // (e.g. "Agent Mesh <login@your-domain>") so sign-in codes are emailed:
+  // "send_email": [
+  //   {
+  //     "name": "EMAIL"
+  //   }
+  // ],
   // Uncomment once your AWS RDS/Aurora Postgres Hyperdrive ID is provisioned:
   // "hyperdrive": [
   //   {
@@ -102,9 +125,12 @@
   //     "id": "REPLACE_WITH_HYPERDRIVE_ID"
   //   }
   // ],
+  // Production is the default. Local `wrangler dev` reads apps/cloud/.dev.vars (gitignored),
+  // which overrides these vars; set ENVIRONMENT=development and WEB_ORIGIN there for local dev.
+  // In production set WEB_ORIGIN (comma-separated web origins) as a Worker variable; without it
+  // no browser origin is trusted for CORS or Better Auth.
   "vars": {
-    "ENVIRONMENT": "development",
-    "CF_AI_GATEWAY_ID": "mandate",
-    "WEB_ORIGIN": "http://localhost:5173"
+    "ENVIRONMENT": "production",
+    "CF_AI_GATEWAY_ID": "mandate"
   }
 }
