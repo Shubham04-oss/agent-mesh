@@ -71,6 +71,8 @@ function SignInCodePage() {
             busy={busy}
             setBusy={setBusy}
             submitLabel="Sign in"
+            // WorkOS Magic Auth codes expire in 10 minutes (documented).
+            validFor="10 minutes"
             onBack={() => setStep("email")}
             verify={async (code) => {
               const result = await auth.verifyCode({ email: email.trim(), code });

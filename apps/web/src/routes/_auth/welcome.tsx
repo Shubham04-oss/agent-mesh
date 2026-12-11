@@ -3,7 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AuthHeading, Steps } from "../../components/auth/auth-shell";
 import { ONBOARDING_APPS, type OnboardingApp } from "../../components/onboarding/app-logos";
-import { Button, Field, Input, SpinnerIcon } from "../../components/ui";
+import { ArrowLeftIcon, Button, Field, Input, SpinnerIcon } from "../../components/ui";
 import { auth, useSession } from "../../lib/auth-client";
 import { fetchConnectedToolkits, loadMyAgent, patchMyAgent, startComposioConnect } from "../../lib/my-agent";
 import {
@@ -154,11 +154,12 @@ function WelcomePage() {
         </div>
         <button
           type="button"
-          className={`ob-back ${textButtonClass}`}
+          className={`ob-back inline-flex items-center gap-1.5 ${textButtonClass}`}
           data-on={index > 0}
           onClick={() => index > 0 && go(STEPS[index - 1]!)}
           disabled={warping}
         >
+          <ArrowLeftIcon aria-hidden className="size-3.5" />
           Back
         </button>
       </div>

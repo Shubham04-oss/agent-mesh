@@ -30,6 +30,7 @@ export function CodeStep({
   busy,
   setBusy,
   submitLabel,
+  validFor,
   backLabel = "Use a different email",
   onBack,
   verify,
@@ -44,6 +45,11 @@ export function CodeStep({
   busy: boolean;
   setBusy: (busy: boolean) => void;
   submitLabel: ReactNode;
+  /**
+   * How long the code works, when the provider documents it (WorkOS Magic
+   * Auth: 10 minutes). Left out when it isn't documented, rather than guessed.
+   */
+  validFor?: string;
   backLabel?: string;
   onBack: () => void;
   /** Checks the code with the server. */
@@ -112,8 +118,8 @@ export function CodeStep({
         subId="code-sent-to"
         sub={
           <>
-            Enter the {EMAIL_CODE_LENGTH}-digit code we sent to <b className="font-medium break-all text-ink">{email}</b>. It
-            works for 5 minutes.
+            Enter the {EMAIL_CODE_LENGTH}-digit code we sent to <b className="font-medium break-all text-ink">{email}</b>.
+            {validFor ? ` It works for ${validFor}.` : null}
           </>
         }
       />

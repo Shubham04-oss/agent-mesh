@@ -75,17 +75,39 @@ export function AuthFrame({ pathname, children }: { pathname: string; children: 
             <OryxaLogo />
           </Link>
         </div>
-        <main className="relative mx-auto my-auto w-(--auth-column) max-w-full">
+        <main
+          className={cn(
+            "relative mx-auto my-auto w-(--auth-column) max-w-full",
+            // Every auth step starts where the sign-in form sits (top-aligned,
+            // as in the design), so short steps don't drop lower and long ones
+            // don't ride up. 698px = the sign-in form (527) + the frame's
+            // logo, footer and padding (171): sign-in stays exactly centred.
+            set !== "welcome" && "min-[861px]:mt-[max(0px,calc((100dvh-698px)/2))] min-[861px]:mb-auto",
+          )}
+        >
           {/* Keyed by scene transition: the incoming page waits, then slides in. */}
           <div key={transitions} className={transitions > 0 ? "form-arrive" : undefined}>
             {children}
           </div>
         </main>
-        <footer className="relative text-[12.5px] text-ink-muted">© 2026 oryxa</footer>
+        {set === "welcome" ? null : (
+          <footer className="relative flex items-center gap-4 text-[12.5px] text-ink-muted">
+            <span>© 2026 oryxa</span>
+            <Link to={"/privacy" as never} className={footerLinkClass}>
+              Privacy
+            </Link>
+            <Link to={"/terms" as never} className={footerLinkClass}>
+              Terms
+            </Link>
+          </footer>
+        )}
       </div>
     </div>
   );
 }
+
+const footerLinkClass =
+  "rounded-[4px] outline-none hover:text-ink-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 /** A link to another auth page that warms that page's scene picture on hover and focus. */
 export function AuthLink({

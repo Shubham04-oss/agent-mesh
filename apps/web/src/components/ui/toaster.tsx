@@ -19,6 +19,10 @@ export function Toaster() {
       closeButton
       icons={{
         success: <CheckIcon aria-hidden className="text-live" />,
+        // No status dots (DESIGN.md): an error toast is words only.
+        error: null,
+        warning: null,
+        info: null,
         close: <XIcon aria-hidden className="size-3.5" />,
       }}
       toastOptions={{
