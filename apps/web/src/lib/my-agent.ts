@@ -9,15 +9,27 @@ export interface MyAgent {
   onboardedAt: string | null;
 }
 
-/** Reads (and on first call provisions) the personal agent. Null when signed out or unreachable. */
-export async function fetchMyAgent(): Promise<MyAgent | null> {
+export type MyAgentResult =
+  | { status: "ok"; agent: MyAgent }
+  /** Signed out, or no active workspace / agent the user may use. */
+  | { status: "unavailable"; httpStatus: number }
+  | { status: "offline" };
+
+/** Reads (and on first call provisions) the personal agent, saying why when it can't. */
+export async function loadMyAgent(): Promise<MyAgentResult> {
   try {
     const res = await fetch("/api/me/agent", { credentials: "include" });
-    if (!res.ok) return null;
-    return ((await res.json()) as { agent: MyAgent }).agent;
+    if (!res.ok) return { status: "unavailable", httpStatus: res.status };
+    return { status: "ok", agent: ((await res.json()) as { agent: MyAgent }).agent };
   } catch {
-    return null;
+    return { status: "offline" };
   }
+}
+
+/** The personal agent, or null when it can't be read. */
+export async function fetchMyAgent(): Promise<MyAgent | null> {
+  const result = await loadMyAgent();
+  return result.status === "ok" ? result.agent : null;
 }
 
 export interface MyAgentPatch {

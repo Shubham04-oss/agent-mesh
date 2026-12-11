@@ -82,3 +82,40 @@ export function buildAgentProfileChange(
 export function connectedToolkitSlugs(items: ReadonlyArray<{ slug: string; connection?: { isActive: boolean } | undefined }>): string[] {
   return items.filter((item) => item.connection?.isActive).map((item) => item.slug.toLowerCase());
 }
+
+/** What PATCH /api/me/agent needs from the database (drizzle in index.ts, a fake in tests). */
+export interface AgentProfileStore<Agent> {
+  /** The caller's personal agent in the organization, if any. */
+  findPersonalAgent(organizationId: string, userId: string): Promise<(AgentProfileRow & Agent) | undefined>;
+  update(agentId: string, organizationId: string, set: AgentProfileChange["set"]): Promise<void>;
+  insertAudit(row: { organizationId: string; actorUserId: string } & NonNullable<AgentProfileChange["audit"]>): Promise<void>;
+  get(agentId: string): Promise<Agent | undefined>;
+}
+
+export type AgentProfilePatchResult<Agent> =
+  | { status: 200; agent: Agent | undefined }
+  | { status: 400; error: unknown }
+  | { status: 403; error: string }
+  | { status: 404; error: string };
+
+/**
+ * PATCH /api/me/agent: validates the body (strict), finds the caller's own
+ * personal agent, applies the change, and writes an audit_logs row when the
+ * approval policy changes.
+ */
+export async function applyAgentProfilePatch<Agent>(
+  store: AgentProfileStore<Agent>,
+  input: { organizationId: string; userId: string; body: unknown; now?: Date },
+): Promise<AgentProfilePatchResult<Agent>> {
+  const parsed = AgentProfilePatchSchema.safeParse(input.body);
+  if (!parsed.success) return { status: 400, error: z.flattenError(parsed.error) };
+  const agent = await store.findPersonalAgent(input.organizationId, input.userId);
+  if (!agent) return { status: 404, error: "No personal agent yet" };
+  const change = buildAgentProfileChange(agent, input.userId, parsed.data, input.now);
+  if (!change) return { status: 403, error: "Only the agent's owner can change it" };
+  await store.update(agent.id, input.organizationId, change.set);
+  if (change.audit) {
+    await store.insertAudit({ organizationId: input.organizationId, actorUserId: input.userId, ...change.audit });
+  }
+  return { status: 200, agent: await store.get(agent.id) };
+}

@@ -19,10 +19,15 @@ export interface MockOptions {
   offline?: boolean;
   /** The personal agent /api/me/agent returns. */
   agent?: Record<string, unknown>;
+  /** /api/me/agent answers with this status instead (e.g. 403: no active organization). */
+  agentStatus?: number;
 }
 
 export interface MockApi {
   calls: { method: string; path: string; body: unknown }[];
+  /** Toolkits Composio reports as connected for the agent. */
+  connected: string[];
+  agent: Record<string, unknown>;
   signedIn: () => boolean;
   setOffline: (offline: boolean) => void;
 }
@@ -42,6 +47,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   let session: string | null = options.signedIn ? "ada@example.com" : null;
   let offline = Boolean(options.offline);
   const calls: MockApi["calls"] = [];
+  const connected: string[] = [];
   const agent = {
     id: "agent_test",
     name: "Test agent",
@@ -98,6 +104,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return json(route, 200, { success: true });
       case "/me/agent":
         if (!session) return json(route, 401, { error: "Unauthorized" });
+        if (options.agentStatus) return json(route, options.agentStatus, { error: "No active organization" });
         if (request.method() === "PATCH") {
           Object.assign(agent, body, body.onboarded ? { onboardedAt: "2026-12-11T00:00:00.000Z" } : {});
           delete (agent as Record<string, unknown>).onboarded;
@@ -105,6 +112,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return json(route, 200, { agent });
       case "/agents":
         return json(route, 200, { agents: [agent], grants: [], teams: [] });
+      case `/agents/${agent.id}/composio/toolkits`:
+        return json(route, 200, { connected });
+      case `/agents/${agent.id}/composio/connect`:
+        // "OAuth" completes at once: the provider sends the user straight back.
+        connected.push(body.toolkit);
+        return json(route, 200, { redirectUrl: body.callbackUrl, connectedAccountId: "ca_test" });
       default:
         return json(route, 404, { error: "Not found in mock" });
     }
@@ -112,7 +125,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   // The playground's websocket has nothing to talk to.
   await page.routeWebSocket("**/ws/**", (ws) => ws.close());
 
-  return { calls, signedIn: () => session !== null, setOffline: (next) => (offline = next) };
+  return { calls, connected, agent, signedIn: () => session !== null, setOffline: (next) => (offline = next) };
 }
 
 /** Types a code into the OTP boxes (focus starts in the first). */

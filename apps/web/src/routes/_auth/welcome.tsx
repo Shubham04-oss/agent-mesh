@@ -4,10 +4,11 @@ import { toast } from "sonner";
 import { AuthHeading, Steps } from "../../components/auth/auth-shell";
 import { ONBOARDING_APPS, type OnboardingApp } from "../../components/onboarding/app-logos";
 import { Button, Field, Input, SpinnerIcon } from "../../components/ui";
-import { useSession } from "../../lib/auth-client";
-import { fetchConnectedToolkits, fetchMyAgent, patchMyAgent, startComposioConnect } from "../../lib/my-agent";
+import { authCall, authClient, useSession } from "../../lib/auth-client";
+import { fetchConnectedToolkits, loadMyAgent, patchMyAgent, startComposioConnect } from "../../lib/my-agent";
 import {
   AVATARS,
+  clearOnboardingProgress,
   POLICIES,
   STEPS,
   displayName,
@@ -38,16 +39,37 @@ const textButtonClass =
  * follows the same store. Launch saves, then takes the light-speed jump
  * from the moon into the workspace.
  */
+type Gate = "checking" | "ready" | "unavailable";
+
+/** Names the server gives a new personal agent; onboarding may replace these. */
+const PROVISIONED_NAME = /(?:'s Agent|^My Personal Agent)$/;
+
 function WelcomePage() {
   const navigate = useNavigate();
   const session = useSession();
   const { step, name, policy } = useOnboarding();
   const [agentId, setAgentId] = useState<string | null>(null);
+  // Nothing of the form shows until we know this user belongs here, so no
+  // step flashes before a redirect.
+  const [gate, setGate] = useState<Gate>("checking");
+  const [retry, setRetry] = useState(0);
   const warping = useWarpPhase() !== "idle";
+  const launching = useRef(false);
+  const restored = useRef(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  // Signed out → sign in. Already onboarded → the workspace. Otherwise pick
-  // up where the Connect round trip left off, and read real connections.
+  // Fresh visit: start over. Back from a Connect redirect: restore. Once per
+  // mount (the saved progress is read once, so a second run would reset it).
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    restored.current = restoreOnboardingProgress();
+    if (!restored.current) resetOnboarding();
+  }, []);
+
+  // Signed out → sign in. Already onboarded → the workspace. No agent in the
+  // active workspace → a way out. Otherwise read real connections.
   useEffect(() => {
     if (session.isPending) return;
     if (!session.data?.session) {
@@ -56,48 +78,70 @@ function WelcomePage() {
     }
     let cancelled = false;
     void (async () => {
-      const agent = await fetchMyAgent();
-      if (cancelled || warping) return;
-      if (agent?.onboardedAt) {
+      const result = await loadMyAgent();
+      if (cancelled || launching.current) return;
+      if (result.status !== "ok") {
+        setGate("unavailable");
+        return;
+      }
+      const agent = result.agent;
+      if (agent.onboardedAt) {
         void navigate({ to: "/", replace: true });
         return;
       }
-      if (!agent) return;
       setAgentId(agent.id);
-      const connected = await fetchConnectedToolkits(agent.id);
-      if (cancelled || connected.length === 0) return;
-      updateOnboarding((prev) => ({
-        apps: { ...prev.apps, ...Object.fromEntries(connected.map((slug) => [slug, "done" as ConnectState])) },
-      }));
+      // Keep a name the owner already gave their agent; only the server's
+      // placeholder is replaced by the suggestion.
+      if (!restored.current && !PROVISIONED_NAME.test(agent.name)) updateOnboarding({ name: agent.name.slice(0, NAME_MAX) });
+      setGate("ready");
+      await readConnections(agent.id, () => cancelled);
     })();
     return () => {
       cancelled = true;
     };
-    // warping only matters at read time
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.isPending, session.data?.session, navigate]);
+  }, [session.isPending, session.data?.session, navigate, retry]);
 
-  // Fresh visit: start over. Back from a Connect redirect: restore. Once per
-  // mount (the saved progress is read once, so a second run would reset it).
-  const started = useRef(false);
+  // Back from Composio's page via the browser's Back button restores this
+  // page from the bfcache: free a stuck Connect and read connections again.
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    if (!restoreOnboardingProgress()) resetOnboarding();
-  }, []);
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      updateOnboarding((prev) => ({
+        apps: Object.fromEntries(Object.entries(prev.apps).map(([slug, state]) => [slug, state === "busy" ? "idle" : state])),
+      }));
+      if (agentId) void readConnections(agentId, () => false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [agentId]);
 
   const index = STEPS.indexOf(step);
   const go = (next: OnboardingStep) => updateOnboarding({ step: next });
 
   async function launch() {
     const trimmed = name.trim();
+    launching.current = true;
     try {
       await patchMyAgent({ name: trimmed, avatar: onboardingState().avatar, approvalPolicy: policy, onboarded: true });
     } catch {
+      launching.current = false;
       toast.error("We couldn’t save your agent. Try again.", { id: "onboarding-save" });
       return;
     }
+    // Saved: nothing from this run should be restored on a later visit.
+    clearOnboardingProgress();
     await launchWarp(() => navigate({ to: "/", replace: true }));
+  }
+
+  if (gate === "checking") {
+    return (
+      <p role="status" aria-busy="true" className="sr-only">
+        Loading
+      </p>
+    );
+  }
+  if (gate === "unavailable") {
+    return <Unavailable onRetry={() => (setGate("checking"), setRetry((n) => n + 1))} />;
   }
 
   return (
@@ -133,6 +177,47 @@ function WelcomePage() {
           )
         }
       </Steps>
+    </div>
+  );
+}
+
+/** Merges the agent's live Composio connections into the Connect rows. */
+async function readConnections(agentId: string, cancelled: () => boolean) {
+  const connected = await fetchConnectedToolkits(agentId);
+  if (cancelled() || connected.length === 0) return;
+  updateOnboarding((prev) => ({
+    apps: { ...prev.apps, ...Object.fromEntries(connected.map((slug) => [slug, "done" as ConnectState])) },
+  }));
+}
+
+/**
+ * No personal agent in the active workspace (e.g. the session points at a
+ * team workspace this user can't set one up in, or the server is down):
+ * offer a retry and a clean way out instead of a stuck form.
+ */
+function Unavailable({ onRetry }: { onRetry: () => void }) {
+  const navigate = useNavigate();
+  const [signingOut, setSigningOut] = useState(false);
+  return (
+    <div className="flex flex-col gap-(--auth-gap)">
+      <AuthHeading title="We couldn’t load your agent" sub="Your workspace didn’t answer. Try again, or sign out and back in." />
+      <Button type="button" arrow className="enter-rise mt-1 w-full" onClick={onRetry}>
+        Try again
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        loading={signingOut}
+        loadingLabel="Signing out"
+        className="enter-rise w-full"
+        onClick={async () => {
+          setSigningOut(true);
+          await authCall(() => authClient.signOut());
+          await navigate({ to: "/sign-in", replace: true });
+        }}
+      >
+        Sign out
+      </Button>
     </div>
   );
 }
@@ -284,6 +369,12 @@ function AppsStep({ agentId, onContinue }: { agentId: string | null; onContinue:
 function AutonomyStep({ onLaunch }: { onLaunch: () => Promise<void> }) {
   const { name, policy } = useOnboarding();
   const [busy, setBusy] = useState(false);
+  // A bfcache restore must not bring back a spinning Launch button.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => event.persisted && setBusy(false);
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
   const selected = POLICIES.findIndex((p) => p.id === policy);
   const roving = useRovingRadio(POLICIES.length, selected, (i) => updateOnboarding({ policy: POLICIES[i]!.id }));
   const agent = displayName(name);

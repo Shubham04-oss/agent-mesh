@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { AgentProfilePatchSchema, buildAgentProfileChange, connectedToolkitSlugs, type AgentProfileRow } from "./agent-profile.js";
+import {
+  AgentProfilePatchSchema,
+  applyAgentProfilePatch,
+  buildAgentProfileChange,
+  connectedToolkitSlugs,
+  type AgentProfileRow,
+  type AgentProfileStore,
+} from "./agent-profile.js";
 
 const agent: AgentProfileRow = {
   id: "agent_u1",
@@ -65,5 +72,79 @@ describe("connectedToolkitSlugs", () => {
         { slug: "notion" },
       ]),
     ).toEqual(["gmail", "slack"]);
+  });
+});
+
+describe("applyAgentProfilePatch (PATCH /api/me/agent)", () => {
+  type Row = AgentProfileRow & { name: string; kind: string };
+  function fakeStore(rows: Row[]) {
+    const audits: unknown[] = [];
+    const store: AgentProfileStore<Row> = {
+      findPersonalAgent: async (organizationId, userId) =>
+        rows.find((r) => r.organizationId === organizationId && r.ownerUserId === userId && r.kind === "personal"),
+      update: async (agentId, organizationId, set) => {
+        const row = rows.find((r) => r.id === agentId && r.organizationId === organizationId);
+        if (row) Object.assign(row, set);
+      },
+      insertAudit: async (row) => {
+        audits.push(row);
+      },
+      get: async (agentId) => rows.find((r) => r.id === agentId),
+    };
+    return { store, audits };
+  }
+  const own = (): Row => ({ ...agent, name: "Ada's Agent", kind: "personal" });
+  const other = (): Row => ({ ...agent, id: "agent_u2", ownerUserId: "u2", name: "Bob's Agent", kind: "personal" });
+
+  it("lets the owner rename and finish onboarding", async () => {
+    const { store } = fakeStore([own(), other()]);
+    const result = await applyAgentProfilePatch(store, { organizationId: "org_1", userId: "u1", body: { name: " Nova ", onboarded: true }, now });
+    expect(result.status).toBe(200);
+    expect(result.status === 200 && result.agent).toMatchObject({ id: "agent_u1", name: "Nova", onboardedAt: now });
+  });
+
+  it("never reaches another user's agent", async () => {
+    const rows = [own(), other()];
+    const { store } = fakeStore(rows);
+    // u3 has no personal agent here: 404, and nobody's agent changes.
+    const result = await applyAgentProfilePatch(store, { organizationId: "org_1", userId: "u3", body: { name: "Hijack" } });
+    expect(result.status).toBe(404);
+    expect(rows.map((r) => r.name)).toEqual(["Ada's Agent", "Bob's Agent"]);
+    // Another organization's id never matches either.
+    expect((await applyAgentProfilePatch(store, { organizationId: "org_2", userId: "u1", body: { name: "X" } })).status).toBe(404);
+  });
+
+  it("refuses an agent the caller doesn't own even if the store returned it", async () => {
+    const { store } = fakeStore([]);
+    store.findPersonalAgent = async () => ({ ...other() });
+    const result = await applyAgentProfilePatch(store, { organizationId: "org_1", userId: "u1", body: { name: "X" } });
+    expect(result.status).toBe(403);
+  });
+
+  it("rejects unknown keys and bad values with 400, before touching anything", async () => {
+    const rows = [own()];
+    const { store, audits } = fakeStore(rows);
+    for (const body of [{ ownerUserId: "u2" }, { name: "Ok", organizationId: "org_2" }, { approvalPolicy: "sometimes" }, {}, null, "name"]) {
+      expect((await applyAgentProfilePatch(store, { organizationId: "org_1", userId: "u1", body })).status).toBe(400);
+    }
+    expect(rows[0]).toMatchObject({ name: "Ada's Agent", ownerUserId: "u1", organizationId: "org_1" });
+    expect(audits).toHaveLength(0);
+  });
+
+  it("writes one audit row when the approval policy changes, none otherwise", async () => {
+    const { store, audits } = fakeStore([own()]);
+    await applyAgentProfilePatch(store, { organizationId: "org_1", userId: "u1", body: { approvalPolicy: "external_actions" } });
+    expect(audits).toHaveLength(0);
+    await applyAgentProfilePatch(store, { organizationId: "org_1", userId: "u1", body: { approvalPolicy: "never" } });
+    expect(audits).toEqual([
+      {
+        organizationId: "org_1",
+        actorUserId: "u1",
+        action: "agent.approval_policy_changed",
+        resourceType: "agent",
+        resourceId: "agent_u1",
+        metadata: { from: "external_actions", to: "never" },
+      },
+    ]);
   });
 });

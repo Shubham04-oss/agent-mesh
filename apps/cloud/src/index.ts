@@ -20,7 +20,7 @@ import {
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
 import { guardSignInCodeRequest } from "./sign-in-code.js";
-import { AgentProfilePatchSchema, buildAgentProfileChange, connectedToolkitSlugs, ONBOARDING_TOOLKITS } from "./agent-profile.js";
+import { applyAgentProfilePatch, connectedToolkitSlugs, ONBOARDING_TOOLKITS } from "./agent-profile.js";
 import {
   ensureDefaultAgentHomeInR2,
   listAgentHomeFiles,
@@ -292,40 +292,30 @@ app.patch("/api/me/agent", async (c) => {
   if (!organizationId || !userId) {
     return c.json({ error: "No active organization" }, 403);
   }
-  const parsed = AgentProfilePatchSchema.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) {
-    return c.json({ error: z.flattenError(parsed.error) }, 400);
-  }
-
-  const result = await withDb(c.env, async (db) => {
-    const agent = await db.query.agents.findFirst({
-      where: (a, { and: andOp, eq: eqOp }) =>
-        andOp(eqOp(a.organizationId, organizationId), eqOp(a.ownerUserId, userId), eqOp(a.kind, "personal")),
-    });
-    if (!agent) return { status: 404 as const };
-    const change = buildAgentProfileChange(agent, userId, parsed.data);
-    if (!change) return { status: 403 as const };
-
-    await db
-      .update(schema.agents)
-      .set(change.set)
-      .where(and(eq(schema.agents.id, agent.id), eq(schema.agents.organizationId, organizationId)));
-    if (change.audit) {
-      await db.insert(schema.auditLogs).values({
-        id: `aud_${crypto.randomUUID()}`,
-        organizationId,
-        actorUserId: userId,
-        ...change.audit,
-      });
-    }
-    const updated = await db.query.agents.findFirst({
-      where: (a, { eq: eqOp }) => eqOp(a.id, agent.id),
-    });
-    return { status: 200 as const, agent: updated };
-  });
-
-  if (result.status === 404) return c.json({ error: "No personal agent yet" }, 404);
-  if (result.status === 403) return c.json({ error: "Only the agent's owner can change it" }, 403);
+  const body = await c.req.json().catch(() => null);
+  const result = await withDb(c.env, (db) =>
+    applyAgentProfilePatch(
+      {
+        findPersonalAgent: (orgId, ownerId) =>
+          db.query.agents.findFirst({
+            where: (a, { and: andOp, eq: eqOp }) =>
+              andOp(eqOp(a.organizationId, orgId), eqOp(a.ownerUserId, ownerId), eqOp(a.kind, "personal")),
+          }),
+        update: async (agentId, orgId, set) => {
+          await db
+            .update(schema.agents)
+            .set(set)
+            .where(and(eq(schema.agents.id, agentId), eq(schema.agents.organizationId, orgId)));
+        },
+        insertAudit: async (row) => {
+          await db.insert(schema.auditLogs).values({ id: `aud_${crypto.randomUUID()}`, ...row });
+        },
+        get: (agentId) => db.query.agents.findFirst({ where: (a, { eq: eqOp }) => eqOp(a.id, agentId) }),
+      },
+      { organizationId, userId, body },
+    ),
+  );
+  if (result.status !== 200) return c.json({ error: result.error }, result.status);
   return c.json({ agent: result.agent });
 });
 

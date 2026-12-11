@@ -68,6 +68,9 @@ export const Route = createFileRoute("/")({
 function PlaygroundPage() {
   const navigate = useNavigate();
   const [authUser, setAuthUser] = useState<string | null>(null);
+  // Held blank until we know whether this user goes to onboarding instead,
+  // so the workspace never flashes before that redirect.
+  const [routing, setRouting] = useState(true);
   const [authMsg, setAuthMsg] = useState<string>("Not signed in");
   const [myAgentId, setMyAgentId] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentRecord[]>([]);
@@ -125,13 +128,14 @@ function PlaygroundPage() {
     async (preferMyAgent = false) => {
       let resolvedMyId = myAgentId;
       const meRes = await fetch("/api/me/agent", { credentials: "include" });
-      if (meRes.ok) {
-        const meData = (await meRes.json()) as { agent: AgentRecord };
-        // A personal agent that hasn't been set up yet goes through onboarding first.
-        if (meData.agent.onboardedAt === null) {
-          void navigate({ to: "/welcome", replace: true });
-          return;
-        }
+      const meData = meRes.ok ? ((await meRes.json()) as { agent: AgentRecord }) : null;
+      // A personal agent that hasn't been set up yet goes through onboarding first.
+      if (meData?.agent.onboardedAt === null) {
+        void navigate({ to: "/welcome", replace: true });
+        return;
+      }
+      setRouting(false);
+      if (meData) {
         resolvedMyId = meData.agent.id;
         setMyAgentId(meData.agent.id);
         if (preferMyAgent) {
@@ -193,6 +197,7 @@ function PlaygroundPage() {
             session?: { activeOrganizationId?: string | null };
           } | null,
         ) => {
+          if (!data?.user?.email || !data.session?.activeOrganizationId) setRouting(false);
           if (data?.user?.email) {
             setAuthUser(data.user.email);
             if (data.session?.activeOrganizationId) {
@@ -206,7 +211,10 @@ function PlaygroundPage() {
           }
         },
       )
-      .catch(() => setAuthMsg("Cloud worker unreachable (run pnpm dev:cloud)"));
+      .catch(() => {
+        setRouting(false);
+        setAuthMsg("Cloud worker unreachable (run pnpm dev:cloud)");
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -459,6 +467,14 @@ function PlaygroundPage() {
   }
 
   const isViewingMyAgent = Boolean(myAgentId && selectedAgentId === myAgentId);
+
+  if (routing) {
+    return (
+      <p role="status" aria-busy="true" className="sr-only">
+        Loading
+      </p>
+    );
+  }
 
   return (
     <main style={{ maxWidth: 1120, margin: "0 auto", padding: "28px 24px" }}>

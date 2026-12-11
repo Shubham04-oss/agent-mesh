@@ -35,26 +35,61 @@ export function r2KeyForAgentFile(agentId: string, relativePath: string): string
   return `${agentHomePrefix(agentId)}${normalizeAgentHomePath(relativePath)}`;
 }
 
+/**
+ * The AGENT.md seeded into a new agent's home. It holds only working rules:
+ * the agent's name and its approval policy come from its profile (Postgres)
+ * and are written into the system instructions, so a rename or a policy
+ * change never contradicts this file.
+ */
+export const DEFAULT_AGENT_MARKDOWN = [
+  "# Agent notes",
+  "",
+  "Your name and how much you may do without asking come from your profile settings, not from this file.",
+  "",
+  "## Operating Rules",
+  "- Save durable user preferences, active projects, and key decisions into `MEMORY.md` using `writeHomeFileTool`.",
+  "- Save structured working notes or drafts under `workspace/`.",
+  "- Ask teammate agents via `dispatchToAgentTool` when they own the context you need.",
+].join("\n");
+
+/**
+ * The AGENT.md seeded before profiles existed. It hard-coded the agent's
+ * name and "always ask before irreversible actions", which contradict a
+ * renamed agent and the approval policy chosen in onboarding.
+ */
+export function legacyDefaultAgentMarkdown(input: { agentId: string; displayName: string; kind: string }): string {
+  return [
+    `# ${input.displayName}`,
+    "",
+    "## Identity",
+    `You are **${input.displayName}** (\`${input.agentId}\`), a central always-on ${input.kind} agent on Agent Mesh.`,
+    "",
+    "## Operating Rules",
+    "- Save durable user preferences, active projects, and key decisions into `MEMORY.md` using `writeHomeFileTool`.",
+    "- Save structured working notes or drafts under `workspace/`.",
+    "- Ask teammate agents via `dispatchToAgentTool` when they own the context you need.",
+    "- Always call `requestHumanApprovalTool` before irreversible external actions.",
+  ].join("\n");
+}
+
+/**
+ * True when `text` is the legacy default, byte for byte, for this agent under
+ * whatever name and kind it was seeded with (it may have been renamed since).
+ * A file the user or agent edited never matches, so it is never touched.
+ */
+export function isLegacyDefaultAgentMarkdown(text: string, agentId: string): boolean {
+  const heading = /^# (.+)\n/.exec(text);
+  const identity = /^You are \*\*(.+)\*\* \(`[^`\n]+`\), a central always-on (\S+) agent on Agent Mesh\.$/m.exec(text);
+  if (!heading || !identity || heading[1] !== identity[1]) return false;
+  return text === legacyDefaultAgentMarkdown({ agentId, displayName: heading[1]!, kind: identity[2]! });
+}
+
 export async function ensureDefaultAgentHomeInR2(
   env: Pick<Env, "AGENT_STORAGE">,
   input: { agentId: string; displayName: string; kind: string },
 ): Promise<void> {
   const defaults: Array<[string, string]> = [
-    [
-      "AGENT.md",
-      [
-        `# ${input.displayName}`,
-        "",
-        "## Identity",
-        `You are **${input.displayName}** (\`${input.agentId}\`), a central always-on ${input.kind} agent on Agent Mesh.`,
-        "",
-        "## Operating Rules",
-        "- Save durable user preferences, active projects, and key decisions into `MEMORY.md` using `writeHomeFileTool`.",
-        "- Save structured working notes or drafts under `workspace/`.",
-        "- Ask teammate agents via `dispatchToAgentTool` when they own the context you need.",
-        "- Always call `requestHumanApprovalTool` before irreversible external actions.",
-      ].join("\n"),
-    ],
+    ["AGENT.md", DEFAULT_AGENT_MARKDOWN],
     [
       "MEMORY.md",
       [
@@ -77,6 +112,14 @@ export async function ensureDefaultAgentHomeInR2(
         await env.AGENT_STORAGE.put(key, content, {
           httpMetadata: { contentType: "text/markdown; charset=utf-8" },
         });
+      } else if (fileName === "AGENT.md") {
+        // Repair homes seeded with the old, contradicting default (untouched files only).
+        const current = await (await env.AGENT_STORAGE.get(key))?.text();
+        if (current !== undefined && isLegacyDefaultAgentMarkdown(current, input.agentId)) {
+          await env.AGENT_STORAGE.put(key, content, {
+            httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+          });
+        }
       }
     } catch {
       // R2 seeding is best-effort (mocked storage in unit tests may only implement .get)

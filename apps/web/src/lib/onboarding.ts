@@ -127,6 +127,15 @@ export function restoreOnboardingProgress(): boolean {
   }
 }
 
+/** Forget saved progress (after launch, so a later visit starts clean). */
+export function clearOnboardingProgress() {
+  try {
+    sessionStorage.removeItem(KEY);
+  } catch {
+    // storage unavailable: nothing was saved
+  }
+}
+
 export function resetOnboarding(initial?: Partial<OnboardingState>) {
   state = { ...DEFAULT, ...initial };
   for (const listener of listeners) listener();

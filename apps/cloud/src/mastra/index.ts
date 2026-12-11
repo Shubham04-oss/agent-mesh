@@ -69,10 +69,13 @@ export function buildSystemInstructions(options: CloudMastraOptions = {}): strin
     );
   }
   sections.push(BASE_SYSTEM_INSTRUCTIONS);
-  sections.push(approvalPolicyInstructions(options.approvalPolicy));
   if (options.extraInstructions) {
     sections.push(`---\n## Agent Home Context (R2)\n${options.extraInstructions}`);
   }
+  // Last, so it governs over anything in the home files above.
+  sections.push(
+    `---\n${approvalPolicyInstructions(options.approvalPolicy)}\nThis approval policy is the owner's current setting and overrides any approval rule in the home files above.`,
+  );
 
   return sections.join("\n\n");
 }
