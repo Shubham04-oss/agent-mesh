@@ -21,20 +21,18 @@ export interface Env {
   DATABASE_URL?: string;
   HYPERDRIVE?: Hyperdrive;
 
-  // Better Auth + optional Enterprise WorkOS
-  BETTER_AUTH_SECRET: string;
-  BETTER_AUTH_URL: string;
+  // WorkOS User Management (headless auth; source of truth for users, orgs and memberships).
+  // All four are Worker secrets (`wrangler secret put`); locally in apps/cloud/.dev.vars.
   WORKOS_API_KEY?: string;
   WORKOS_CLIENT_ID?: string;
-  // Comma-separated web app origins allowed for credentialed CORS + Better Auth trustedOrigins
+  /** Seals the session cookie (at least 32 characters). */
+  WORKOS_COOKIE_PASSWORD?: string;
+  /** Verifies POST /api/workos/webhooks signatures. */
+  WORKOS_WEBHOOK_SECRET?: string;
+  // Comma-separated web app origins: credentialed CORS, and the first one is where Google
+  // sign-in redirects back to.
   WEB_ORIGIN?: string;
-  // Google sign-in (Better Auth social provider); disabled unless both are set
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-  // Email sign-in codes: Cloudflare Email Service send_email binding + sender address on an onboarded domain
-  EMAIL?: SendEmail;
-  EMAIL_FROM?: string;
-  // Per-IP limit on the emailed-code endpoints (per Cloudflare location; IPv6 by /64)
+  // Per-IP limit on the auth send/verify endpoints (per Cloudflare location; IPv6 by /64)
   AUTH_RATE_LIMITER: RateLimit;
   // Per-email limits on code sends and failed verifications (global; one instance per email hash)
   AUTH_LIMITER: DurableObjectNamespace<AuthLimiterDO>;

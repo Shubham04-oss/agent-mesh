@@ -454,7 +454,7 @@ export const auditLogs = pgTable(
 );
 
 /**
- * Paired local BYOS daemons (authenticated via Better Auth device/PKCE flow).
+ * Paired local BYOS daemons (device pairing flow; tokens stored as hashes).
  */
 export const daemonDevices = pgTable(
   "daemon_devices",

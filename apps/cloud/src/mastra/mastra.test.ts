@@ -19,8 +19,6 @@ function fakeEnv(overrides: Partial<Env> = {}): Env {
 
   return {
     ENVIRONMENT: "development",
-    BETTER_AUTH_SECRET: "test-secret",
-    BETTER_AUTH_URL: "http://localhost:8787",
     CF_ACCOUNT_ID: "acct_test",
     CF_AI_GATEWAY_ID: "mandate",
     CF_AIG_TOKEN: "aig_test",

@@ -26,12 +26,6 @@ export async function loadMyAgent(): Promise<MyAgentResult> {
   }
 }
 
-/** The personal agent, or null when it can't be read. */
-export async function fetchMyAgent(): Promise<MyAgent | null> {
-  const result = await loadMyAgent();
-  return result.status === "ok" ? result.agent : null;
-}
-
 export interface MyAgentPatch {
   name?: string;
   avatar?: AvatarId;
@@ -73,14 +67,4 @@ export async function startComposioConnect(agentId: string, toolkit: string, cal
   const { redirectUrl } = (await res.json()) as { redirectUrl?: string };
   if (!redirectUrl) throw new Error(`connect ${toolkit}: no redirectUrl`);
   return redirectUrl;
-}
-
-/**
- * Where a just-signed-in user goes: an agent that hasn't been through
- * onboarding goes to /welcome (a scene change); everyone else takes the
- * light-speed jump into the workspace.
- */
-export async function needsOnboarding(): Promise<boolean> {
-  const agent = await fetchMyAgent();
-  return Boolean(agent && !agent.onboardedAt);
 }

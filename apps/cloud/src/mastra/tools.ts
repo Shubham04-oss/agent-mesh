@@ -1,8 +1,8 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
-import { withDb } from "../auth.js";
 import { createComposio, resolveAgentSession } from "../composio/index.js";
+import { withDb } from "../db.js";
 import type { Env } from "../env.js";
 import {
   composioHints,

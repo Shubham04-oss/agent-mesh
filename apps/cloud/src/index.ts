@@ -10,7 +10,11 @@ import {
   OfflinePolicySchema,
   TaskDispatchFrameSchema,
 } from "@agent-mesh/shared";
-import { createAuth, withDb } from "./auth.js";
+import { withDb } from "./db.js";
+import { authRoutes, devAuthRoutes } from "./auth/routes.js";
+import { loadSession } from "./auth/session.js";
+import { applyWorkOSEvent } from "./auth/webhooks.js";
+import { createWorkOSClient } from "./auth/workos.js";
 import {
   buildTriggerQueueMessage,
   composioClientErrorStatus,
@@ -20,11 +24,8 @@ import {
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import { AgentSandbox } from "./durable-objects/agent-sandbox.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
-import { handleEmailCodeRequest } from "./sign-in-code.js";
-import { emailLimiterKey } from "./auth-limits.js";
 import { canAccessAgent, isAgentOwner, type AgentAccessRow } from "./agent-access.js";
 import { AuthLimiterDO } from "./durable-objects/auth-limiter.js";
-import { verifyPassword } from "better-auth/crypto";
 import { applyAgentProfilePatch, connectedToolkitSlugs, ONBOARDING_TOOLKITS } from "./agent-profile.js";
 import {
   ensureDefaultAgentHomeInR2,
@@ -55,13 +56,10 @@ function parseOrigins(value: string | undefined): string[] {
   return (value ?? "").split(",").map((o) => o.trim()).filter(Boolean);
 }
 
-async function getSessionContext(env: Env, headers: Headers) {
-  const session = await withDb(env, (db) => createAuth(env, db).api.getSession({ headers }));
-  if (!session) return undefined;
-  return {
-    userId: session.user.id,
-    organizationId: session.session.activeOrganizationId ?? null,
-  };
+/** The caller's WorkOS (or development) session; `setCookie` is set when it was refreshed. */
+async function getSessionContext(env: Env, request: Request) {
+  const session = await withDb(env, (db) => loadSession(env, db, request));
+  return session ?? undefined;
 }
 
 /** The fields that decide access to an agent (see canAccessAgent), or undefined if it does not exist. */
@@ -119,19 +117,29 @@ async function isValidDaemonToken(env: Env, token: string, agentOrgId: string) {
   return Boolean(device);
 }
 
-// Every /api/* route except Better Auth and the signed Composio webhook needs a session.
+// Every /api/* route except auth, dev sign-in and the signed webhooks needs a session.
 app.use("/api/*", async (c, next) => {
   const path = c.req.path;
-  if (path.startsWith("/api/auth/") || path === "/api/composio/webhooks") {
+  if (
+    path.startsWith("/api/auth/") ||
+    path === "/api/dev/sign-in" ||
+    path === "/api/composio/webhooks" ||
+    path === "/api/workos/webhooks"
+  ) {
     return next();
   }
-  const sessionCtx = await getSessionContext(c.env, c.req.raw.headers);
+  const sessionCtx = await getSessionContext(c.env, c.req.raw);
   if (sessionCtx === undefined) {
     return c.json({ error: "Unauthorized" }, 401);
   }
   c.set("organizationId", sessionCtx.organizationId);
   c.set("userId", sessionCtx.userId);
-  return next();
+  await next();
+  // A refreshed WorkOS session must be re-set on whatever response the route returned.
+  if (sessionCtx.setCookie) {
+    c.res = new Response(c.res.body, c.res);
+    c.res.headers.append("set-cookie", sessionCtx.setCookie);
+  }
 });
 
 // Agent-scoped routes: the agent must belong to the session's active organization.
@@ -156,35 +164,29 @@ app.get("/health", (c) =>
   }),
 );
 
-// Better Auth (Organizations, Teams, OIDC/SSO, WorkOS-ready)
-app.on(["POST", "GET"], "/api/auth/*", (c) =>
-  handleEmailCodeRequest(
-    c.env,
-    c.req.raw,
-    {
-      limiterFor: async (email) =>
-        c.env.AUTH_LIMITER.get(c.env.AUTH_LIMITER.idFromName(await emailLimiterKey(email))),
-      passwordMismatch: (email, password) =>
-        withDb(c.env, async (db) => {
-          const [row] = await db
-            .select({ hash: schema.account.password })
-            .from(schema.account)
-            .innerJoin(schema.user, eq(schema.user.id, schema.account.userId))
-            .where(
-              and(
-                eq(schema.user.email, email),
-                eq(schema.user.emailVerified, false),
-                eq(schema.account.providerId, "credential"),
-              ),
-            )
-            .limit(1);
-          if (!row?.hash) return false;
-          return !(await verifyPassword({ hash: row.hash, password }));
-        }),
-    },
-    () => withDb(c.env, (db) => createAuth(c.env, db).handler(c.req.raw)),
-  ),
-);
+// Headless auth on WorkOS (see auth/routes.ts) and the development-only sign-in.
+app.route("/api/auth", authRoutes);
+app.route("/api/dev", devAuthRoutes);
+
+// WorkOS webhook: verify the signature with the SDK, then update the Postgres mirrors once per event.
+app.post("/api/workos/webhooks", async (c) => {
+  const secret = c.env.WORKOS_WEBHOOK_SECRET;
+  if (!secret || !c.env.WORKOS_API_KEY) {
+    return c.json({ error: "WorkOS webhooks are not configured" }, 503);
+  }
+  const sigHeader = c.req.header("workos-signature");
+  if (!sigHeader) return c.json({ error: "Missing signature" }, 401);
+  const payload = await c.req.text();
+  const workos = createWorkOSClient(c.env);
+  let event;
+  try {
+    event = await workos.webhooks.constructEvent({ payload, sigHeader, secret });
+  } catch {
+    return c.json({ error: "Invalid signature" }, 401);
+  }
+  const applied = await withDb(c.env, (db) => applyWorkOSEvent(db, workos, event));
+  return c.json({ ok: true, duplicate: !applied });
+});
 
 // Persistent Hibernatable WebSocket upgrade into per-agent Durable Object
 app.get("/ws/agent/:agentId", async (c) => {
@@ -203,7 +205,7 @@ app.get("/ws/agent/:agentId", async (c) => {
   if (token && (await isValidDaemonToken(c.env, token, agentOrgId))) {
     role = "daemon";
   } else {
-    const session = await getSessionContext(c.env, c.req.raw.headers);
+    const session = await getSessionContext(c.env, c.req.raw);
     if (session && canAccessAgent(await getAgentAccessRow(c.env, agentId), session)) {
       role = "ui";
     }

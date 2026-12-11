@@ -1,7 +1,7 @@
 import type { Composio } from "@composio/core";
 import { z } from "zod";
 import { schema } from "@agent-mesh/db";
-import { withDb } from "./auth.js";
+import { withDb } from "./db.js";
 import { createComposio, resolveAgentSession } from "./composio/index.js";
 import type { Env } from "./env.js";
 import type { ApprovalPolicy } from "./mastra/index.js";

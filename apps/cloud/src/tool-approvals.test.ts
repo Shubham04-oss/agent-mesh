@@ -23,7 +23,7 @@ const db = vi.hoisted(() => ({
   policy: "external_actions" as string,
   inserted: [] as { table: unknown; row: Record<string, unknown> }[],
 }));
-vi.mock("./auth.js", () => ({
+vi.mock("./db.js", () => ({
   withDb: (_env: unknown, fn: (db: unknown) => unknown) =>
     fn({
       query: { agents: { findFirst: async () => ({ approvalPolicy: db.policy }) } },

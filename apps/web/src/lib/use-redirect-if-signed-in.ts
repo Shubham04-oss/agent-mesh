@@ -14,8 +14,8 @@ export function useRedirectIfSignedIn({ enabled = true }: { enabled?: boolean } 
   // The light-speed warp owns the navigation once it starts.
   const warping = useWarpPhase() !== "idle";
   useEffect(() => {
-    if (enabled && !warping && data?.session) void navigate({ to: "/", replace: true });
-  }, [enabled, warping, data?.session, navigate]);
+    if (enabled && !warping && data) void navigate({ to: "/", replace: true });
+  }, [enabled, warping, data, navigate]);
 }
 
 /** Basic shape check; the server is the real validator. */
