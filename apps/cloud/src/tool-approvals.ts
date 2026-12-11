@@ -1,4 +1,5 @@
 import type { Composio } from "@composio/core";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { schema } from "@agent-mesh/db";
 import { withDb } from "./db.js";
@@ -43,13 +44,12 @@ export async function classifyToolCall(
   args: Record<string, unknown>,
   hintsFor: HintLookup,
 ): Promise<ToolCallClass> {
-  switch (toolSlug) {
+  const slug = toolSlug.toUpperCase();
+  switch (slug) {
     case "COMPOSIO_SEARCH_TOOLS":
     case "COMPOSIO_GET_TOOL_SCHEMAS":
     case "COMPOSIO_WAIT_FOR_CONNECTIONS":
       return "read";
-    case "COMPOSIO_PROXY_EXECUTE":
-      return args.method === "GET" || args.method === "HEAD" ? "read" : "external";
     case "COMPOSIO_MANAGE_CONNECTIONS":
       // list reads; add (an auth link) and rename edit this agent's own connections; remove deletes one.
       return highestOf(args.toolkits, (item) => {
@@ -59,13 +59,27 @@ export async function classifyToolCall(
       });
     case "COMPOSIO_MULTI_EXECUTE_TOOL":
       return highestOf(args.tools, (item) => {
-        const { tool_slug: slug, arguments: inner } = asObject(item);
-        return typeof slug === "string" ? classifyToolCall(slug, asObject(inner), hintsFor) : "external";
+        const { tool_slug: inner, arguments: innerArgs } = asObject(item);
+        return typeof inner === "string" ? classifyToolCall(inner, asObject(innerArgs), hintsFor) : "external";
       });
   }
-  // The remote workbench and bash tools run code that can call any tool; other meta tools are unknown.
-  if (toolSlug.startsWith("COMPOSIO_")) return "external";
-  return classifyByHints(await hintsFor(toolSlug));
+  // External whatever the arguments: COMPOSIO_PROXY_EXECUTE (RPC-style APIs such as Slack's or
+  // Telegram's write on GET), the remote workbench and bash tools (code that can call any tool),
+  // and meta tools we don't know.
+  if (slug.startsWith("COMPOSIO_")) return "external";
+  return classifyByHints(await hintsFor(slug));
+}
+
+const CALL_SUMMARY_CHARS = 500;
+
+/** What a held call would run, for the person deciding: each slug with its arguments (or code), truncated. */
+export function summarizeCall(toolSlug: string, args: Record<string, unknown>): string {
+  const one = (slug: string, a: unknown) => `${slug} ${JSON.stringify(a ?? {})}`;
+  const summary =
+    toolSlug.toUpperCase() === "COMPOSIO_MULTI_EXECUTE_TOOL" && Array.isArray(args.tools)
+      ? args.tools.map((t) => one(String(asObject(t).tool_slug), asObject(t).arguments)).join("; ")
+      : one(toolSlug, args);
+  return summary.length > CALL_SUMMARY_CHARS ? `${summary.slice(0, CALL_SUMMARY_CHARS)}…` : summary;
 }
 
 /** The highest class among a list argument's items; a missing or malformed list is external. */
@@ -252,7 +266,7 @@ export async function gateToolCall(
     threadId: input.threadId,
     taskId: input.taskId,
     action: input.toolSlug,
-    reason: `Approval policy "${input.policy}" holds ${toolClass} tool calls until a person approves them.`,
+    reason: `Held by approval policy "${input.policy}" (${toolClass} call): ${summarizeCall(input.toolSlug, input.arguments)}`,
     payload: call,
   });
   return {
@@ -304,31 +318,81 @@ export async function resolveToolApproval(
   }
 }
 
-const OUTCOME_PREVIEW_CHARS = 4000;
+const ERROR_PREVIEW_CHARS = 300;
+const DATA_PREVIEW_CHARS = 2000;
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
+/**
+ * The note the agent reads in its thread (as a user turn). Status, error and logId only: the tool's
+ * output (an email body, say) is third-party text and must not reach the model in the owner's voice.
+ */
 export function describeOutcome(approvalId: string, call: StoredToolCall, outcome: ToolCallOutcome): string {
   switch (outcome.status) {
     case "rejected":
-      return `Approval ${approvalId} was rejected, so ${call.toolSlug} did not run.${outcome.note ? ` Note: ${outcome.note}` : ""}`;
+      return `Approval ${approvalId} was rejected, so ${call.toolSlug} did not run.${outcome.note ? ` Note: ${clip(outcome.note, ERROR_PREVIEW_CHARS)}` : ""}`;
     case "duplicate":
       return `Approval ${approvalId}: ${call.toolSlug} already ran for this approval and was not run again.`;
     default:
       return (
         `Approval ${approvalId} was approved and ${call.toolSlug} ran once (${outcome.status}).` +
-        (outcome.error ? ` Error: ${outcome.error}` : "") +
-        ` Result: ${JSON.stringify(outcome.data).slice(0, OUTCOME_PREVIEW_CHARS)}`
+        (outcome.error ? ` Error: ${clip(outcome.error, ERROR_PREVIEW_CHARS)}` : "") +
+        (outcome.logId ? ` Composio log: ${outcome.logId}.` : "")
       );
   }
 }
 
+/** The outcome for the resolve frame and the decide response, with the tool's data truncated. */
+export function outcomeSummary(outcome: ToolCallOutcome): Record<string, unknown> {
+  return "data" in outcome
+    ? { ...outcome, data: clip(JSON.stringify(outcome.data), DATA_PREVIEW_CHARS) }
+    : outcome;
+}
+
+type DecidedApproval = { id: string; organizationId: string; agentId: string; taskId: string; payload: unknown };
+
 /**
- * After the decide route has moved an approval out of `pending`: replays a held tool call once on
- * approve, records the outcome in the agent's thread (the agent reads it there) and audits a replay.
+ * Everything after the decide route has moved an approval out of `pending`: replays a held tool
+ * call (settleToolApproval), then always sends approval.resolve to the agent's sockets. Never
+ * throws, so the route can run it under waitUntil and still await it for the response.
+ */
+export async function finishApproval(
+  env: Env,
+  approval: DecidedApproval,
+  decision: "approved" | "rejected",
+  decidedByUserId: string,
+  note?: string,
+): Promise<Record<string, unknown> | undefined> {
+  let outcome: Record<string, unknown> | undefined;
+  try {
+    const settled = await settleToolApproval(env, approval, decision, decidedByUserId, note);
+    if (settled) outcome = outcomeSummary(settled);
+  } catch (err) {
+    console.error("[approvals] replay or its records failed", approval.id, err);
+  } finally {
+    try {
+      await env.AGENT_ACTOR.get(env.AGENT_ACTOR.idFromName(approval.agentId)).notifyApprovalResolved({
+        type: "approval.resolve",
+        approvalId: approval.id,
+        decision,
+        decidedByUserId,
+        note,
+        ...(outcome ? { outcome } : {}),
+      });
+    } catch (err) {
+      console.error("[approvals] approval.resolve not delivered", approval.id, err);
+    }
+  }
+  return outcome;
+}
+
+/**
+ * Replays a held tool call once on approve (nothing runs on reject), then records it: the
+ * approval.replayed audit row and a failed task first, then the note in the agent's thread.
  * Returns undefined for approvals that hold no tool call.
  */
 export async function settleToolApproval(
   env: Env,
-  approval: { id: string; organizationId: string; agentId: string; payload: unknown },
+  approval: DecidedApproval,
   decision: "approved" | "rejected",
   decidedByUserId: string,
   note?: string,
@@ -354,19 +418,9 @@ export async function settleToolApproval(
     note,
   );
 
-  await actor.recordCloudTurn({
-    threadId: call.threadId,
-    taskId: call.taskId,
-    role: "system",
-    senderAgentId: approval.agentId,
-    kind: "text",
-    content: describeOutcome(approval.id, call, outcome),
-    toolName: call.toolSlug,
-  });
-
   if (decision === "approved") {
-    await withDb(env, (db) =>
-      db.insert(schema.auditLogs).values({
+    await withDb(env, async (db) => {
+      await db.insert(schema.auditLogs).values({
         id: `aud_${crypto.randomUUID()}`,
         organizationId: approval.organizationId,
         actorUserId: decidedByUserId,
@@ -380,9 +434,25 @@ export async function settleToolApproval(
           status: outcome.status,
           logId: "logId" in outcome ? (outcome.logId ?? null) : null,
         },
-      }),
-    );
+      });
+      if (outcome.status === "failed" || outcome.status === "blocked") {
+        await db
+          .update(schema.tasks)
+          .set({ status: "failed", error: describeOutcome(approval.id, call, outcome), updatedAt: new Date() })
+          .where(eq(schema.tasks.id, approval.taskId));
+      }
+    });
   }
+
+  await actor.recordCloudTurn({
+    threadId: call.threadId,
+    taskId: call.taskId,
+    role: "system",
+    senderAgentId: approval.agentId,
+    kind: "text",
+    content: describeOutcome(approval.id, call, outcome),
+    toolName: call.toolSlug,
+  });
   return outcome;
 }
 

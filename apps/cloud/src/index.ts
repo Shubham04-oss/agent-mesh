@@ -34,7 +34,7 @@ import {
   writeAgentHomeFile,
 } from "./mastra/home.js";
 import { runMastraTurn } from "./mastra/runner.js";
-import { checkMcpRequest, settleToolApproval } from "./tool-approvals.js";
+import { checkMcpRequest, finishApproval } from "./tool-approvals.js";
 import { AgentRoutineWorkflow } from "./workflows/agent-routine.js";
 
 const app = new Hono<{
@@ -742,6 +742,19 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
       .returning({ id: schema.approvals.id });
     if (!won) return { alreadyDecided: true as const, existing };
 
+    // The task waits only while one of its approvals is pending (a failed replay marks it failed later).
+    const stillPending = await db.query.approvals.findFirst({
+      columns: { id: true },
+      where: (row, { and: andOp, eq: eqOp }) =>
+        andOp(eqOp(row.taskId, existing.taskId), eqOp(row.status, "pending")),
+    });
+    if (!stillPending) {
+      await db
+        .update(schema.tasks)
+        .set({ status: parsed.data.decision === "approved" ? "completed" : "cancelled", updatedAt: decidedAt })
+        .where(and(eq(schema.tasks.id, existing.taskId), eq(schema.tasks.status, "waiting_for_approval")));
+    }
+
     await db.insert(schema.auditLogs).values({
       id: `aud_${crypto.randomUUID()}`,
       organizationId,
@@ -766,24 +779,10 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
     return c.json({ error: "Approval already decided", status: updated.existing.status }, 409);
   }
 
-  const outcome = await settleToolApproval(
-    c.env,
-    updated.existing,
-    parsed.data.decision,
-    userId,
-    parsed.data.note,
-  );
-  const actor = c.env.AGENT_ACTOR.get(
-    c.env.AGENT_ACTOR.idFromName(updated.existing.agentId),
-  );
-  await actor.notifyApprovalResolved({
-    type: "approval.resolve",
-    approvalId,
-    decision: parsed.data.decision,
-    decidedByUserId: userId,
-    note: parsed.data.note,
-    ...(outcome ? { outcome } : {}),
-  });
+  // Replays a held tool call and notifies sockets; waitUntil finishes it if the approver's tab closes.
+  const finished = finishApproval(c.env, updated.existing, parsed.data.decision, userId, parsed.data.note);
+  c.executionCtx.waitUntil(finished);
+  const outcome = await finished;
 
   return c.json({
     ok: true,
