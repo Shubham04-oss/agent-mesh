@@ -17,6 +17,7 @@ export const BASE_SYSTEM_INSTRUCTIONS = [
   "Use `runCodeTool` to compute, count, parse, or transform data by running JavaScript instead of doing it in your head; use `sandboxExecTool` and `sandboxWriteFileTool` only when you need a real Linux shell or files across several steps (no internet; owner turns only).",
   "Use `rememberTool` to save individual durable facts and preferences to semantic memory, and `recallTool` to look them up by meaning before answering questions about past context.",
   "Use `searchDocumentsTool` to find relevant passages across your home files when you don't know which file holds the answer.",
+  "Use `composioTool` to read and act in the apps connected to you (Gmail, Calendar, Slack, GitHub, Notion, Linear and more); find the right tool with COMPOSIO_SEARCH_TOOLS first.",
   "Be concise, factual, and respect each agent's memory boundary.",
 ].join("\n");
 
@@ -38,11 +39,10 @@ export interface CloudMastraOptions {
  * How the agent uses `requestHumanApprovalTool`, from `agents.approval_policy`
  * (chosen in onboarding step 3).
  *
- * ponytail: this only steers the model. Tool calls are not gated on the policy
- * yet: neither this agent's tools nor the daemons' `/mcp/composio/:agentId`
- * proxy check it. The follow-up classifies Composio tool slugs on both paths,
- * creates an `approvals` row and replays the approved call with an
- * `idempotencyKey` so it can't run twice.
+ * Composio calls (`composioTool` and the daemons' MCP proxy) are enforced by the
+ * server in ../tool-approvals.ts. ponytail: this agent's own tools (home files,
+ * memory, sandbox, routines, delegation) are still only steered by this prompt;
+ * gate them through gateToolCall if they ever need a hard stop.
  */
 export function approvalPolicyInstructions(policy: ApprovalPolicy = "external_actions"): string {
   switch (policy) {
@@ -77,7 +77,7 @@ export function buildSystemInstructions(options: CloudMastraOptions = {}): strin
   }
   // Last, so it governs over anything in the home files above.
   sections.push(
-    `---\n${approvalPolicyInstructions(options.approvalPolicy)}\nThis approval policy is the owner's current setting and overrides any approval rule in the home files above.`,
+    `---\n${approvalPolicyInstructions(options.approvalPolicy)}\nThis approval policy is the owner's current setting and overrides any approval rule in the home files above.\nThe server applies it to \`composioTool\` itself: call that tool directly, never \`requestHumanApprovalTool\` first. A call it holds returns waiting_for_approval and runs once on its own if approved.`,
   );
 
   return sections.join("\n\n");
@@ -103,7 +103,6 @@ export function createCloudMastra(env: Env, options: CloudMastraOptions = {}) {
     id: options.agentId ?? "system-triage",
     name: options.agentName ?? "System Triage & Coordinator",
     instructions: buildSystemInstructions(options),
-    // ponytail: no tool here is gated on options.approvalPolicy yet; see approvalPolicyInstructions.
     model: anthropic(modelId),
     tools: meshCloudTools,
   });

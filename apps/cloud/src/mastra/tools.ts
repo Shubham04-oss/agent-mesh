@@ -2,8 +2,14 @@ import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
 import { withDb } from "../auth.js";
+import { createComposio, resolveAgentSession } from "../composio/index.js";
 import type { Env } from "../env.js";
-import { createPendingApproval } from "../tool-approvals.js";
+import {
+  composioHints,
+  createPendingApproval,
+  gateToolCall,
+  getApprovalPolicy,
+} from "../tool-approvals.js";
 import { requireMeshContext } from "./context.js";
 import {
   agentHomePrefix,
@@ -850,6 +856,67 @@ export const searchDocumentsTool = createTool({
   },
 });
 
+/**
+ * Runs one Composio tool (an app tool or a `COMPOSIO_*` meta tool) with this agent's connected apps.
+ * Every call passes the approval gate first (agents.approval_policy); a held call does not run.
+ */
+export const composioTool = createTool({
+  id: "composio",
+  description:
+    "Read and act in the apps connected to you (Gmail, Google Calendar, Slack, GitHub, Notion, Linear and more) through Composio. First call toolSlug COMPOSIO_SEARCH_TOOLS with arguments { queries: [{ use_case: \"...\" }] } to find tool slugs and their input schemas, then call a tool slug with exactly those arguments. If the result status is waiting_for_approval, the call has NOT run: tell the user it is waiting for their approval and do not call it again. Once approved, it runs once on its own.",
+  inputSchema: z.object({
+    toolSlug: z.string().min(1).describe("A Composio tool slug, e.g. COMPOSIO_SEARCH_TOOLS or GMAIL_FETCH_EMAILS"),
+    arguments: z
+      .record(z.string(), z.unknown())
+      .default({})
+      .describe("The tool's arguments, exactly as its input schema defines them"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    status: z.enum(["completed", "failed", "blocked", "waiting_for_approval"]).optional(),
+    approvalId: z.string().optional(),
+    data: z.record(z.string(), z.unknown()).optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ toolSlug, arguments: args }, { requestContext }) => {
+    const { env, organizationId, agentId, threadId, taskId, hopDepth } = requireMeshContext(requestContext);
+    // The connected accounts are this agent's own (a personal agent's are its owner's mail, chat, ...).
+    if (hopDepth > 0) {
+      return { ok: false, error: "Composio denied: teammate requests cannot use this agent's connected apps." };
+    }
+    const composio = createComposio(env);
+    if (!composio) return notConfigured("Composio (COMPOSIO_API_KEY)");
+    try {
+      const gate = await gateToolCall(
+        { hintsFor: composioHints(composio), createApproval: (a) => createPendingApproval(env, a) },
+        {
+          organizationId,
+          agentId,
+          threadId,
+          taskId,
+          source: "cloud_agent",
+          policy: await getApprovalPolicy(env, agentId),
+          toolSlug,
+          arguments: args,
+        },
+      );
+      if (!gate.run) {
+        return { ok: false, status: "waiting_for_approval" as const, approvalId: gate.approvalId, error: gate.message };
+      }
+      const session = await resolveAgentSession(env, composio, agentId);
+      const result = await session.execute(toolSlug, args);
+      return {
+        ok: result.resultType === "completed",
+        status: result.resultType,
+        data: result.data,
+        ...(result.error ? { error: result.error } : {}),
+      };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
 export const meshCloudTools = {
   listOrgAgentsTool,
   dispatchToAgentTool,
@@ -865,4 +932,5 @@ export const meshCloudTools = {
   rememberTool,
   recallTool,
   searchDocumentsTool,
+  composioTool,
 };

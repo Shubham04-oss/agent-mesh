@@ -67,6 +67,9 @@ export function toConversationHistory(
       });
     } else if (row.role === "assistant") {
       out.push({ role: "assistant", content: row.content });
+    } else if (row.role === "system") {
+      // e.g. the outcome of an approval decision on a tool call this agent made
+      out.push({ role: "user", content: `[System notice]\n${row.content}` });
     }
   }
   return out;
