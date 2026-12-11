@@ -12,6 +12,10 @@
       {
         "name": "AGENT_ACTOR",
         "class_name": "AgentActorDO"
+      },
+      {
+        "name": "AUTH_LIMITER",
+        "class_name": "AuthLimiterDO"
       }
     ]
   },
@@ -19,6 +23,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["AgentActorDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["AuthLimiterDO"]
     }
   ],
   "workflows": [
@@ -72,10 +80,11 @@
   //   }
   // ],
   // Production is the default. Local `wrangler dev` reads apps/cloud/.dev.vars (gitignored),
-  // which overrides these vars; set ENVIRONMENT=development there for dev-only behaviour.
+  // which overrides these vars; set ENVIRONMENT=development and WEB_ORIGIN there for local dev.
+  // In production set WEB_ORIGIN (comma-separated web origins) as a Worker variable; without it
+  // no browser origin is trusted for CORS or Better Auth.
   "vars": {
     "ENVIRONMENT": "production",
-    "CF_AI_GATEWAY_ID": "mandate",
-    "WEB_ORIGIN": "http://localhost:5173"
+    "CF_AI_GATEWAY_ID": "mandate"
   }
 }

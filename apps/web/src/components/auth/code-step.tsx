@@ -13,7 +13,8 @@ const textButtonClass =
  * "Check your email": the emailed code, used by sign-in with a code and by
  * sign-up's email verification. The code is EMAIL_CODE_LENGTH digits, the
  * same constant the server's emailOTP plugin uses. A full code submits
- * itself; resend is held for RESEND_SECONDS after each send.
+ * itself; resend is held for RESEND_SECONDS after each send, or for the
+ * server's Retry-After when it answers 429.
  */
 export function CodeStep({
   otpRef,
@@ -71,6 +72,8 @@ export function CodeStep({
     const verifyError = await verify(value);
     if (verifyError) {
       setBusy(false);
+      // Rate limited: resend waits out the server's Retry-After too.
+      if (verifyError.status === 429) cooldown.restart(verifyError.retryAfter);
       setError(describeAuthError(verifyError));
       setCode("");
       otpRef.current?.focus();
@@ -87,6 +90,7 @@ export function CodeStep({
     setAttempt((n) => n + 1);
     if (sendError) {
       setError(describeAuthError(sendError));
+      if (sendError.status === 429) cooldown.restart(sendError.retryAfter);
       return;
     }
     setError(null);
@@ -147,12 +151,12 @@ export function CodeStep({
   );
 }
 
-function formatSeconds(total: number) {
+export function formatSeconds(total: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 /** Seconds left on a cooldown that (re)starts whenever `startedAt` changes. */
-function useCountdown(total: number, startedAt: number) {
+export function useCountdown(total: number, startedAt: number) {
   const [endsAt, setEndsAt] = useState(() => startedAt + total * 1000);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -166,9 +170,10 @@ function useCountdown(total: number, startedAt: number) {
   }, [now, endsAt]);
   return {
     seconds: Math.max(0, Math.ceil((endsAt - now) / 1000)),
-    restart: () => {
+    /** Restarts the wait: `seconds` (e.g. a Retry-After), or the full cooldown. */
+    restart: (seconds: number = total) => {
       const t = Date.now();
-      setEndsAt(t + total * 1000);
+      setEndsAt(t + seconds * 1000);
       setNow(t);
     },
   };

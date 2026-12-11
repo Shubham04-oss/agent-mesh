@@ -28,6 +28,7 @@ function fakeEnv(overrides: Partial<Env> = {}): Env {
     AGENT_ROUTINE_WORKFLOW: {} as Env["AGENT_ROUTINE_WORKFLOW"],
     TRIGGERS_QUEUE: {} as Env["TRIGGERS_QUEUE"],
     AUTH_RATE_LIMITER: {} as Env["AUTH_RATE_LIMITER"],
+    AUTH_LIMITER: {} as Env["AUTH_LIMITER"],
     AGENT_STORAGE: {
       get: async (key: string) => {
         const val = store.get(key);

@@ -13,6 +13,10 @@ export const PASSWORD = "Correct-Horse-42!";
 export interface MockOptions {
   /** Emails with an account (password PASSWORD). */
   accounts?: string[];
+  /** Accounts whose email was never verified (sign-in answers 403 EMAIL_NOT_VERIFIED). */
+  unverified?: string[];
+  /** Code send/verify routes answer 429 with this Retry-After (seconds). */
+  rateLimitSeconds?: number;
   /** Start signed in. */
   signedIn?: boolean;
   /** Make every auth call fail at the network level. */
@@ -43,7 +47,10 @@ const user = (email: string) => ({
 });
 
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockApi> {
-  const accounts = new Set(options.accounts ?? []);
+  const accounts = new Set([...(options.accounts ?? []), ...(options.unverified ?? [])]);
+  const unverified = new Set(options.unverified ?? []);
+  // Passwords given at sign-up, which verify-email must repeat.
+  const pendingPasswords = new Map<string, string>();
   let session: string | null = options.signedIn ? "ada@example.com" : null;
   let offline = Boolean(options.offline);
   const calls: MockApi["calls"] = [];
@@ -59,6 +66,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
 
   const json = (route: Route, status: number, body: unknown) =>
     route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  const tooMany = (route: Route) =>
+    route.fulfill({
+      status: 429,
+      contentType: "application/json",
+      headers: { "retry-after": String(options.rateLimitSeconds) },
+      body: JSON.stringify({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }),
+    });
   const signIn = (route: Route, email: string) => {
     session = email;
     return json(route, 200, { token: "tok_test", redirect: false, user: user(email) });
@@ -81,10 +95,17 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       case "/auth/get-session":
         return json(route, 200, session ? { session: { id: "ses_test", userId: "user_test", activeOrganizationId: "org_test" }, user: user(session) } : null);
       case "/auth/sign-in/email":
-        if (accounts.has(body.email) && body.password === PASSWORD) return signIn(route, body.email);
+        if (accounts.has(body.email) && body.password === PASSWORD) {
+          if (unverified.has(body.email)) {
+            pendingPasswords.set(body.email, PASSWORD);
+            return json(route, 403, { code: "EMAIL_NOT_VERIFIED", message: "Email not verified" });
+          }
+          return signIn(route, body.email);
+        }
         // The same answer for a wrong password and an unknown email.
         return json(route, 401, { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" });
       case "/auth/email-otp/send-verification-otp":
+        if (options.rateLimitSeconds) return tooMany(route);
         return json(route, 200, { success: true });
       case "/auth/sign-in/email-otp":
         if (body.otp === GOOD_CODE) return signIn(route, body.email);
@@ -92,8 +113,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       case "/auth/sign-up/email":
         if ((body.password ?? "").length > 128) return json(route, 400, { code: "PASSWORD_TOO_LONG", message: "Password too long" });
         // Generic answer for new and existing emails alike; no session yet.
+        if (!accounts.has(body.email)) pendingPasswords.set(body.email, body.password);
         return json(route, 200, { token: null, user: { ...user(body.email), emailVerified: false, name: body.name } });
       case "/auth/email-otp/verify-email":
+        // The server requires the account's password along with the code.
+        if (!body.password || pendingPasswords.get(body.email) !== body.password)
+          return json(route, 400, { code: "INVALID_OTP", message: "Invalid OTP" });
         if (body.otp === GOOD_CODE) {
           session = body.email;
           return json(route, 200, { status: true, token: "tok_test", user: user(body.email) });

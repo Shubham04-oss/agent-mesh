@@ -7,10 +7,10 @@ import {
   delay,
 } from "../../../components/auth/auth-shell";
 import { linkClass } from "../../../components/auth/link";
-import { CodeStep } from "../../../components/auth/code-step";
+import { CodeStep, formatSeconds, useCountdown } from "../../../components/auth/code-step";
 import { Button, Field, Input } from "../../../components/ui";
 import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
-import { authCall, authClient, describeAuthError } from "../../../lib/auth-client";
+import { authCall, authClient, describeAuthError, type AuthError } from "../../../lib/auth-client";
 import { takeHandedOffEmail } from "../../../lib/email-handoff";
 import { rememberSignInMethod } from "../../../lib/last-sign-in";
 import {
@@ -110,10 +110,12 @@ function EmailStep({
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // A 429 holds sending for the server's Retry-After, with a live countdown.
+  const wait = useCountdown(0, 0);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || wait.seconds > 0) return;
     setAttempt((n) => n + 1);
     if (!isEmail(email)) {
       setError(email ? "Enter a valid email address." : "Enter your email.");
@@ -127,6 +129,7 @@ function EmailStep({
     setBusy(false);
     if (sendError) {
       setError(describeAuthError(sendError));
+      if (sendError.status === 429) wait.restart((sendError as AuthError).retryAfter);
       inputRef.current?.focus();
       return;
     }
@@ -171,11 +174,17 @@ function EmailStep({
           type="submit"
           arrow
           loading={busy}
+          disabled={wait.seconds > 0}
           loadingLabel="Sending code"
           className="enter-rise mt-1 w-full"
           style={delay(140)}
         >
-          Send code
+          {wait.seconds > 0 ? (
+            // The error above says why; the label counts down (not a live region).
+            <span className="tabular-nums">Send again in {formatSeconds(wait.seconds)}</span>
+          ) : (
+            "Send code"
+          )}
         </Button>
       </form>
       <p

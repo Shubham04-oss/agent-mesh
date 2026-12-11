@@ -1,4 +1,5 @@
 import type { AgentActorDO } from "./durable-objects/agent-actor.js";
+import type { AuthLimiterDO } from "./durable-objects/auth-limiter.js";
 import type { RoutineWorkflowParams } from "./workflows/agent-routine.js";
 
 export interface TriggerQueueMessage {
@@ -32,8 +33,10 @@ export interface Env {
   // Email sign-in codes: Cloudflare Email Service send_email binding + sender address on an onboarded domain
   EMAIL?: SendEmail;
   EMAIL_FROM?: string;
-  // Rate limits the email sign-in code endpoints (per IP and per email)
+  // Per-IP limit on the emailed-code endpoints (per Cloudflare location; IPv6 by /64)
   AUTH_RATE_LIMITER: RateLimit;
+  // Per-email limits on code sends and failed verifications (global; one instance per email hash)
+  AUTH_LIMITER: DurableObjectNamespace<AuthLimiterDO>;
 
   // Cloudflare AI Gateway ("mandate" — authenticated, mandatory for cloud inference)
   CF_ACCOUNT_ID?: string;

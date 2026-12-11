@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne, or } from "drizzle-orm";
 import { ComposioWebhookPayloadError, type IncomingTriggerPayload } from "@composio/core";
 import { schema } from "@agent-mesh/db";
 import {
@@ -19,7 +19,11 @@ import {
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
-import { guardSignInCodeRequest } from "./sign-in-code.js";
+import { handleEmailCodeRequest } from "./sign-in-code.js";
+import { emailLimiterKey } from "./auth-limits.js";
+import { canAccessAgent, type AgentAccessRow } from "./agent-access.js";
+import { AuthLimiterDO } from "./durable-objects/auth-limiter.js";
+import { verifyPassword } from "better-auth/crypto";
 import { applyAgentProfilePatch, connectedToolkitSlugs, ONBOARDING_TOOLKITS } from "./agent-profile.js";
 import {
   ensureDefaultAgentHomeInR2,
@@ -58,10 +62,14 @@ async function getSessionContext(env: Env, headers: Headers) {
   };
 }
 
-async function getSessionOrgId(env: Env, headers: Headers) {
-  const ctx = await getSessionContext(env, headers);
-  if (!ctx) return undefined;
-  return ctx.organizationId;
+/** The fields that decide access to an agent (see canAccessAgent), or undefined if it does not exist. */
+async function getAgentAccessRow(env: Env, agentId: string): Promise<AgentAccessRow | undefined> {
+  return withDb(env, (db) =>
+    db.query.agents.findFirst({
+      columns: { organizationId: true, kind: true, ownerUserId: true },
+      where: (a, { eq }) => eq(a.id, agentId),
+    }),
+  );
 }
 
 /** Returns the agent's organizationId, or undefined if the agent does not exist. */
@@ -130,7 +138,8 @@ app.use("/api/agents/:agentId/*", async (c, next) => {
   if (!organizationId) {
     return c.json({ error: "No active organization" }, 403);
   }
-  if ((await getAgentOrgId(c.env, c.req.param("agentId"))) !== organizationId) {
+  const agent = await getAgentAccessRow(c.env, c.req.param("agentId"));
+  if (!canAccessAgent(agent, { organizationId, userId: c.get("userId") })) {
     return c.json({ error: "Agent not found" }, 404);
   }
   return next();
@@ -146,11 +155,34 @@ app.get("/health", (c) =>
 );
 
 // Better Auth (Organizations, Teams, OIDC/SSO, WorkOS-ready)
-app.on(["POST", "GET"], "/api/auth/*", async (c) => {
-  const blocked = await guardSignInCodeRequest(c.env, c.req.raw);
-  if (blocked) return blocked;
-  return withDb(c.env, (db) => createAuth(c.env, db).handler(c.req.raw));
-});
+app.on(["POST", "GET"], "/api/auth/*", (c) =>
+  handleEmailCodeRequest(
+    c.env,
+    c.req.raw,
+    {
+      limiterFor: async (email) =>
+        c.env.AUTH_LIMITER.get(c.env.AUTH_LIMITER.idFromName(await emailLimiterKey(email))),
+      passwordMismatch: (email, password) =>
+        withDb(c.env, async (db) => {
+          const [row] = await db
+            .select({ hash: schema.account.password })
+            .from(schema.account)
+            .innerJoin(schema.user, eq(schema.user.id, schema.account.userId))
+            .where(
+              and(
+                eq(schema.user.email, email),
+                eq(schema.user.emailVerified, false),
+                eq(schema.account.providerId, "credential"),
+              ),
+            )
+            .limit(1);
+          if (!row?.hash) return false;
+          return !(await verifyPassword({ hash: row.hash, password }));
+        }),
+    },
+    () => withDb(c.env, (db) => createAuth(c.env, db).handler(c.req.raw)),
+  ),
+);
 
 // Persistent Hibernatable WebSocket upgrade into per-agent Durable Object
 app.get("/ws/agent/:agentId", async (c) => {
@@ -168,8 +200,11 @@ app.get("/ws/agent/:agentId", async (c) => {
   let role: "daemon" | "ui" | undefined;
   if (token && (await isValidDaemonToken(c.env, token, agentOrgId))) {
     role = "daemon";
-  } else if ((await getSessionOrgId(c.env, c.req.raw.headers)) === agentOrgId) {
-    role = "ui";
+  } else {
+    const session = await getSessionContext(c.env, c.req.raw.headers);
+    if (session && canAccessAgent(await getAgentAccessRow(c.env, agentId), session)) {
+      role = "ui";
+    }
   }
   if (!role) {
     return c.json({ error: "Unauthorized" }, 401);
@@ -511,7 +546,8 @@ app.post("/api/routines/trigger", async (c) => {
   if (!organizationId) {
     return c.json({ error: "No active organization" }, 403);
   }
-  if ((await getAgentOrgId(c.env, parsed.data.agentId)) !== organizationId) {
+  const agent = await getAgentAccessRow(c.env, parsed.data.agentId);
+  if (!canAccessAgent(agent, { organizationId, userId: c.get("userId") })) {
     return c.json({ error: "Agent not found" }, 404);
   }
 
@@ -618,17 +654,27 @@ app.post("/api/system-agent/chat", async (c) => {
 // Org Approval Inbox (human-in-the-loop gates requested by Mastra or BYOS agents)
 app.get("/api/approvals", async (c) => {
   const organizationId = c.get("organizationId");
-  if (!organizationId) {
+  const userId = c.get("userId");
+  if (!organizationId || !userId) {
     return c.json({ error: "No active organization" }, 403);
   }
 
+  // Only approvals of agents the caller can access (personal agents: owner only).
   const rows = await withDb(c.env, (db) =>
     db
-      .select()
+      .select({ approval: schema.approvals })
       .from(schema.approvals)
-      .where(eq(schema.approvals.organizationId, organizationId))
+      .innerJoin(schema.agents, eq(schema.agents.id, schema.approvals.agentId))
+      .where(
+        and(
+          eq(schema.approvals.organizationId, organizationId),
+          eq(schema.agents.organizationId, organizationId),
+          or(ne(schema.agents.kind, "personal"), eq(schema.agents.ownerUserId, userId)),
+        ),
+      )
       .orderBy(desc(schema.approvals.createdAt))
-      .limit(50),
+      .limit(50)
+      .then((r) => r.map((row) => row.approval)),
   );
   return c.json({ approvals: rows });
 });
@@ -662,6 +708,11 @@ app.post("/api/approvals/:approvalId/decide", async (c) => {
         ),
     });
     if (!existing) return null;
+    const agent = await db.query.agents.findFirst({
+      columns: { organizationId: true, kind: true, ownerUserId: true },
+      where: (a, { eq: eqOp }) => eqOp(a.id, existing.agentId),
+    });
+    if (!canAccessAgent(agent, { organizationId, userId })) return null;
     if (existing.status !== "pending") return { alreadyDecided: true as const, existing };
 
     const decidedAt = new Date();
@@ -933,7 +984,7 @@ app.all(
   },
 );
 
-export { AgentActorDO, AgentRoutineWorkflow };
+export { AgentActorDO, AgentRoutineWorkflow, AuthLimiterDO };
 
 export default {
   fetch: app.fetch,
