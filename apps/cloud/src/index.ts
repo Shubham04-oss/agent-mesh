@@ -18,10 +18,11 @@ import {
   resolveAgentSession,
 } from "./composio/index.js";
 import { AgentActorDO } from "./durable-objects/agent-actor.js";
+import { AgentSandbox } from "./durable-objects/agent-sandbox.js";
 import type { Env, TriggerQueueMessage } from "./env.js";
 import { handleEmailCodeRequest } from "./sign-in-code.js";
 import { emailLimiterKey } from "./auth-limits.js";
-import { canAccessAgent, type AgentAccessRow } from "./agent-access.js";
+import { canAccessAgent, isAgentOwner, type AgentAccessRow } from "./agent-access.js";
 import { AuthLimiterDO } from "./durable-objects/auth-limiter.js";
 import { verifyPassword } from "better-auth/crypto";
 import { applyAgentProfilePatch, connectedToolkitSlugs, ONBOARDING_TOOLKITS } from "./agent-profile.js";
@@ -573,6 +574,8 @@ app.post("/api/agents/:agentId/chat", async (c) => {
   if (!parsed.success) {
     return c.json({ error: z.flattenError(parsed.error) }, 400);
   }
+  // The middleware already checked access; owner-only tools additionally need the personal owner.
+  const isOwnerTurn = isAgentOwner(await getAgentAccessRow(c.env, agentId), userId);
 
   const wantsStream =
     c.req.query("stream") === "true" ||
@@ -588,6 +591,7 @@ app.post("/api/agents/:agentId/chat", async (c) => {
           threadId: parsed.data.threadId,
           prompt: parsed.data.prompt,
           userId,
+          isOwnerTurn,
           onEvent: async (evt) => {
             await stream.writeSSE({
               event: evt.type,
@@ -614,6 +618,7 @@ app.post("/api/agents/:agentId/chat", async (c) => {
     threadId: parsed.data.threadId,
     prompt: parsed.data.prompt,
     userId,
+    isOwnerTurn,
   });
   return c.json(result);
 });
@@ -984,7 +989,7 @@ app.all(
   },
 );
 
-export { AgentActorDO, AgentRoutineWorkflow, AuthLimiterDO };
+export { AgentActorDO, AgentRoutineWorkflow, AgentSandbox, AuthLimiterDO };
 
 export default {
   fetch: app.fetch,

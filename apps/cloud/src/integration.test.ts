@@ -272,6 +272,14 @@ describe.skipIf(!DATABASE_URL)("auth + workspaces against Postgres", () => {
     expect((await other.post(`/api/routines/trigger`, { agentId: ownerAgent.id, prompt: "x", routineId: "r" })).status).toBe(404);
     expect((await owner.get(`${base}/status`)).status).toBe(200);
 
+    // Onboarding's Composio endpoints, and the profile PATCH, never reach the owner's agent.
+    expect((await other.get(`${base}/composio/toolkits`)).status).toBe(404);
+    expect((await other.post(`${base}/composio/connect`, { toolkit: "gmail", callbackUrl: "http://localhost:5173/welcome" })).status).toBe(404);
+    const patched = await other.request("PATCH", "/api/me/agent", { name: "Hijacked" });
+    expect(patched.status).not.toBe(200);
+    const ownerAfter = (await jsonOf(await owner.get("/api/me/agent"))).agent as { name: string };
+    expect(ownerAfter.name).not.toBe("Hijacked");
+
     // Approvals on the personal agent are visible to and decidable by the owner only.
     const taskId = `task_${otherUser.id}`;
     await db.insert(schema.threads).values({

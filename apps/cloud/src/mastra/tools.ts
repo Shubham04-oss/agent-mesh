@@ -3,9 +3,12 @@ import { z } from "zod";
 import { schema } from "@agent-mesh/db";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
 import { withDb } from "../auth.js";
+import type { Env } from "../env.js";
 import { requireMeshContext } from "./context.js";
 import {
+  agentHomePrefix,
   listAgentHomeFiles,
+  normalizeAgentHomePath,
   readAgentHomeFile,
   writeAgentHomeFile,
 } from "./home.js";
@@ -272,7 +275,7 @@ export const dispatchToAgentTool = createTool({
 export const getThreadHistoryTool = createTool({
   id: "get-thread-history",
   description:
-    "Inspect recent chat messages and tool activity from an agent thread in the current organization.",
+    "Inspect recent chat messages and tool activity from one of your own threads (pass your own agent id).",
   inputSchema: z.object({
     agentId: z.string().min(1),
     threadId: z.string().min(1),
@@ -293,7 +296,13 @@ export const getThreadHistoryTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ agentId: targetAgentId, threadId, limit }, { requestContext }) => {
-    const { env, organizationId } = requireMeshContext(requestContext);
+    const { env, organizationId, agentId } = requireMeshContext(requestContext);
+
+    // Only this agent's own threads: another member's personal agent holds their private chats.
+    // Reading a teammate's threads would need an agent_grants check (follow-up).
+    if (targetAgentId !== agentId) {
+      return { ok: false, error: "Access denied: you can only read your own threads." };
+    }
 
     const belongs = await withDb(env, async (db) => {
       const row = await db.query.agents.findFirst({
@@ -333,7 +342,7 @@ export const getThreadHistoryTool = createTool({
 export const triggerRoutineTool = createTool({
   id: "trigger-routine",
   description:
-    "Start a durable Cloudflare Workflow routine for an agent in the current organization.",
+    "Start one of your own durable Cloudflare Workflow routines (targetAgentId must be your own agent id).",
   inputSchema: z.object({
     routineId: z.string().min(1),
     targetAgentId: z.string().min(1),
@@ -349,7 +358,16 @@ export const triggerRoutineTool = createTool({
     { routineId, targetAgentId, prompt, offlinePolicy },
     { requestContext },
   ) => {
-    const { env, organizationId } = requireMeshContext(requestContext);
+    const { env, organizationId, agentId, hopDepth } = requireMeshContext(requestContext);
+
+    // A routine runs as its target agent at hopDepth 0, so a peer request or another agent's id
+    // would escape memory boundaries. Cross-agent routines would need an agent_grants check (follow-up).
+    if (hopDepth > 0) {
+      return { ok: false, error: "Routine denied: teammate requests cannot start routines." };
+    }
+    if (targetAgentId !== agentId) {
+      return { ok: false, error: "Routine denied: you can only start your own routines." };
+    }
 
     const belongs = await withDb(env, async (db) => {
       const row = await db.query.agents.findFirst({
@@ -549,6 +567,338 @@ export const writeHomeFileTool = createTool({
   },
 });
 
+const notConfigured = (what: string) => ({ ok: false, error: `${what} is not configured` });
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+const SANDBOX_OWNER_ONLY =
+  "Sandbox denied: only the agent's owner, chatting with it directly, can use its sandbox (not teammates, routines, or triggers).";
+
+/** Peers may read memory/home-file search results only under an explicit `team_shared` grant. */
+function memoryReadDenied(hopDepth: number, memoryBoundary: string, what: string): string | null {
+  if (memoryBoundary === "none") return `Access denied: memoryBoundary='none' blocks ${what}.`;
+  if (hopDepth > 0 && memoryBoundary !== "team_shared") {
+    return `Access denied: teammate requests need memoryBoundary='team_shared' for ${what}.`;
+  }
+  return null;
+}
+
+/**
+ * Runs a shell command inside this agent's own sandbox container (owner turns only).
+ */
+export const sandboxExecTool = createTool({
+  id: "sandbox-exec",
+  description:
+    "Run a bash command in your private Linux sandbox (Debian with Node.js 24, cwd /workspace, no internet). Use it when you need Linux tools or files that persist across calls (read files with `cat`); for a quick calculation prefer runCodeTool. Files are kept while you keep working (about 10 minutes idle); background processes that keep its output open are stopped when it returns. Output is capped at 16 KB.",
+  inputSchema: z.object({
+    command: z.string().min(1).max(4000).describe("Shell command, run with `bash -c`"),
+    timeoutSeconds: z.number().int().min(1).max(60).default(30),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    exitCode: z.number().nullable().optional(),
+    output: z.string().optional(),
+    truncated: z.boolean().optional(),
+    timedOut: z.boolean().optional(),
+    stoppedBackgroundProcesses: z.boolean().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ command, timeoutSeconds }, { requestContext }) => {
+    const { env, agentId, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
+    try {
+      const result = await env.AGENT_SANDBOX.getByName(agentId).exec(command, timeoutSeconds);
+      return { ok: true, ...result };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Writes a file into /workspace in this agent's sandbox (owner turns only).
+ */
+export const sandboxWriteFileTool = createTool({
+  id: "sandbox-write-file",
+  description: "Create or overwrite a text file under /workspace in your private Linux sandbox (max 256 KB).",
+  inputSchema: z.object({
+    path: z.string().min(1).describe("Path relative to /workspace (e.g. main.js)"),
+    content: z.string().max(256 * 1024),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    path: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ path, content }, { requestContext }) => {
+    const { env, agentId, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
+    try {
+      const safePath = normalizeAgentHomePath(path);
+      await env.AGENT_SANDBOX.getByName(agentId).writeFile(safePath, content);
+      return { ok: true, path: safePath };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+const RUN_CODE_TIMEOUT_MS = 10_000;
+const RUN_CODE_CPU_MS = 1_000;
+const RUN_CODE_MAX_OUTPUT_CHARS = 16 * 1024;
+
+/**
+ * Runs model-written JavaScript in a fresh Dynamic Worker: no env, no bindings, no network (owner turns only).
+ */
+export const runCodeTool = createTool({
+  id: "run-code",
+  description:
+    "Run JavaScript in an isolated sandbox with no network access and return its result. The code is the body of an async function: use `return` for the value you need; console.log output is captured. Best for calculations, parsing, and transforming data you pass in. Nothing persists between runs.",
+  inputSchema: z.object({
+    code: z.string().min(1).max(64 * 1024).describe("Body of an async JavaScript function"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    result: z.string().optional(),
+    logs: z.array(z.string()).optional(),
+    truncated: z.boolean().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ code }, { requestContext }) => {
+    const { env, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    if (!env.LOADER) return notConfigured("Code runner (LOADER)");
+
+    const worker = env.LOADER.load({
+      compatibilityDate: "2026-12-01",
+      mainModule: "code.js",
+      modules: {
+        "code.js": [
+          'import { WorkerEntrypoint } from "cloudflare:workers";',
+          // Output is capped inside the isolate so a huge result never crosses RPC.
+          `const MAX = ${RUN_CODE_MAX_OUTPUT_CHARS};`,
+          "const format = (v) => { try { return typeof v === 'string' ? v : String(JSON.stringify(v)); } catch { return String(v); } };",
+          "export class Code extends WorkerEntrypoint {",
+          "  async run() {",
+          "    const logs = []; let logChars = 0; let truncated = false;",
+          "    const console = { log: (...v) => {",
+          "      if (logChars >= MAX) { truncated = true; return; }",
+          "      const line = v.map(format).join(' ').slice(0, MAX - logChars);",
+          "      logChars += line.length; logs.push(line);",
+          "    } };",
+          "    const value = await (async () => {",
+          code,
+          "    })();",
+          "    let result = value === undefined ? '' : format(value);",
+          "    if (result.length > MAX) { result = result.slice(0, MAX); truncated = true; }",
+          "    return { result, logs, truncated };",
+          "  }",
+          "}",
+        ].join("\n"),
+      },
+      // No `env`: the code cannot reach any binding or secret. `null` makes fetch()/connect() throw.
+      globalOutbound: null,
+      limits: { cpuMs: RUN_CODE_CPU_MS },
+    });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const entry = worker.getEntrypoint("Code") as unknown as {
+        run(): Promise<{ result: string; logs: string[]; truncated: boolean }>;
+      };
+      const out = await Promise.race([
+        entry.run(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Code did not finish within ${RUN_CODE_TIMEOUT_MS / 1000}s`)),
+            RUN_CODE_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      // Re-check the caps here too: the generated module is untrusted and can rewrite its wrapper.
+      const result = String(out.result ?? "").slice(0, RUN_CODE_MAX_OUTPUT_CHARS);
+      const logs = (Array.isArray(out.logs) ? out.logs : []).map(String);
+      let budget = RUN_CODE_MAX_OUTPUT_CHARS;
+      const keptLogs: string[] = [];
+      for (const line of logs) {
+        if (budget <= 0) break;
+        keptLogs.push(line.slice(0, budget));
+        budget -= line.length;
+      }
+      return {
+        ok: true,
+        result,
+        logs: keptLogs,
+        truncated: out.truncated === true || budget < 0 || keptLogs.length < logs.length || String(out.result ?? "").length > RUN_CODE_MAX_OUTPUT_CHARS,
+      };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+});
+
+/** Workers AI embedding model; the Vectorize index must be created with the same dimensions. */
+export const MEMORY_EMBEDDING_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
+export const MEMORY_EMBEDDING_DIMENSIONS = 1024;
+
+async function embed(
+  env: Pick<Env, "AI" | "CF_AI_GATEWAY_ID">,
+  input: { documents: string[] } | { queries: string[] },
+): Promise<number[]> {
+  const gatewayId = env.CF_AI_GATEWAY_ID?.trim();
+  if (!gatewayId) {
+    throw new Error("Cloudflare AI Gateway is mandatory: set CF_AI_GATEWAY_ID (e.g. 'mandate')");
+  }
+  const out = await env.AI!.run(MEMORY_EMBEDDING_MODEL, input, { gateway: { id: gatewayId } });
+  const vector = out.data?.[0];
+  if (!vector || vector.length !== MEMORY_EMBEDDING_DIMENSIONS) {
+    throw new Error("Embedding model returned an unexpected vector");
+  }
+  return vector;
+}
+
+/**
+ * Stores a fact in this agent's vector memory (tagged agentId/organizationId; direct owner turns only).
+ */
+export const rememberTool = createTool({
+  id: "remember",
+  description:
+    "Save a durable fact, preference, or note to your long-term semantic memory so you can recall it later by meaning. Only allowed on direct owner turns.",
+  inputSchema: z.object({
+    text: z.string().min(1).max(2000).describe("A self-contained fact or note"),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    id: z.string().optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ text }, { requestContext }) => {
+    const { env, organizationId, agentId, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) {
+      return {
+        ok: false,
+        error: "Remember denied: only the agent's owner, chatting with it directly, can add memories.",
+      };
+    }
+    if (!env.AI) return notConfigured("Workers AI (AI)");
+    if (!env.MEMORY_INDEX) return notConfigured("Vector memory (MEMORY_INDEX)");
+    try {
+      const values = await embed(env, { documents: [text] });
+      const id = `mem_${crypto.randomUUID()}`;
+      await env.MEMORY_INDEX.upsert([
+        {
+          id,
+          values,
+          // Scoped by the `agentId` metadata index (namespaces are capped per index).
+          metadata: { organizationId, agentId, text, createdAt: Date.now() },
+        },
+      ]);
+      return { ok: true, id };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Semantic search over this agent's own vector memory (peers need memoryBoundary "team_shared").
+ */
+export const recallTool = createTool({
+  id: "recall",
+  description:
+    "Search your long-term semantic memory for facts and notes related to a question.",
+  inputSchema: z.object({
+    query: z.string().min(1).max(1000),
+    topK: z.number().int().min(1).max(10).default(5),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    memories: z
+      .array(z.object({ id: z.string(), text: z.string(), score: z.number() }))
+      .optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ query, topK }, { requestContext }) => {
+    const { env, organizationId, agentId, hopDepth, memoryBoundary } =
+      requireMeshContext(requestContext);
+    const denied = memoryReadDenied(hopDepth, memoryBoundary, "recalling memory");
+    if (denied) return { ok: false, error: denied };
+    if (!env.AI) return notConfigured("Workers AI (AI)");
+    if (!env.MEMORY_INDEX) return notConfigured("Vector memory (MEMORY_INDEX)");
+    try {
+      const vector = await embed(env, { queries: [query] });
+      const result = await env.MEMORY_INDEX.query(vector, {
+        topK,
+        filter: { agentId },
+        returnMetadata: "all",
+      });
+      const memories = result.matches
+        // Defense in depth: the agentId filter already scopes to this agent.
+        .filter(
+          (m) => m.metadata?.agentId === agentId && m.metadata?.organizationId === organizationId,
+        )
+        .map((m) => ({ id: m.id, text: String(m.metadata?.text ?? ""), score: m.score }));
+      return { ok: true, memories };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
+/**
+ * Searches this agent's own R2 home files through AI Search (always filtered to agents/<agentId>/home/).
+ */
+export const searchDocumentsTool = createTool({
+  id: "search-documents",
+  description:
+    "Search the contents of your cloud home files (AGENT.md, MEMORY.md, workspace/*, skills/*) and get relevant snippets with file paths. Recently written files may take a while to be indexed.",
+  inputSchema: z.object({
+    query: z.string().min(1).max(1000),
+    maxResults: z.number().int().min(1).max(10).default(5),
+  }),
+  outputSchema: z.object({
+    ok: z.boolean(),
+    results: z
+      .array(z.object({ path: z.string(), snippet: z.string(), score: z.number() }))
+      .optional(),
+    error: z.string().optional(),
+  }),
+  execute: async ({ query, maxResults }, { requestContext }) => {
+    const { env, agentId, hopDepth, memoryBoundary } = requireMeshContext(requestContext);
+    const denied = memoryReadDenied(hopDepth, memoryBoundary, "searching home files");
+    if (denied) return { ok: false, error: denied };
+    if (!env.HOME_SEARCH) return notConfigured("Document search (HOME_SEARCH)");
+    const prefix = agentHomePrefix(agentId);
+    const folder = prefix.slice(0, -1); // "agents/<id>/home"
+    try {
+      const response = await env.HOME_SEARCH.search({
+        query,
+        ai_search_options: {
+          retrieval: {
+            max_num_results: maxResults,
+            // Every folder at or below agents/<id>/home ('0' is the character after '/').
+            filters: { folder: { $gte: folder, $lt: `${folder}0` } },
+          },
+        },
+      });
+      const results = response.chunks
+        // Defense in depth: never return another agent's files or the threads/ archives.
+        .filter((c) => c.item.key.startsWith(prefix))
+        .map((c) => ({
+          path: c.item.key.slice(prefix.length),
+          snippet: c.text.slice(0, 1000),
+          score: c.score,
+        }));
+      return { ok: true, results };
+    } catch (err) {
+      return { ok: false, error: errorMessage(err) };
+    }
+  },
+});
+
 export const meshCloudTools = {
   listOrgAgentsTool,
   dispatchToAgentTool,
@@ -558,4 +908,10 @@ export const meshCloudTools = {
   listHomeFilesTool,
   readHomeFileTool,
   writeHomeFileTool,
+  runCodeTool,
+  sandboxExecTool,
+  sandboxWriteFileTool,
+  rememberTool,
+  recallTool,
+  searchDocumentsTool,
 };

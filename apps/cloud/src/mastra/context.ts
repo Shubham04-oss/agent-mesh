@@ -14,6 +14,11 @@ export type MeshMastraContextMap = {
   userId: string | null;
   hopDepth: number;
   memoryBoundary: "none" | "work_only" | "team_shared";
+  /**
+   * True only when the agent's owner is chatting with it directly (set by the chat route after its
+   * owner check). Routines, triggers, system/peer turns are never owner turns. Defaults to false.
+   */
+  isOwnerTurn?: boolean;
 };
 
 export type PeerTurnRunner = (input: {
@@ -51,6 +56,7 @@ export function createMeshRequestContext(
   ctx.set("userId", values.userId);
   ctx.set("hopDepth", values.hopDepth);
   ctx.set("memoryBoundary", values.memoryBoundary);
+  ctx.set("isOwnerTurn", values.isOwnerTurn === true);
   ctx.setRaw(ENV_RAW_KEY, env);
   if (runPeerTurn) {
     ctx.setRaw(PEER_RUNNER_RAW_KEY, runPeerTurn);
@@ -79,6 +85,8 @@ export function requireMeshContext(
       | "team_shared"
       | undefined) ?? "work_only";
 
+  const isOwnerTurn = requestContext.get("isOwnerTurn") === true;
+
   if (!env || !organizationId || !agentId || !threadId || !taskId) {
     throw new Error("Incomplete Mastra RequestContext: missing env or identity fields");
   }
@@ -93,5 +101,7 @@ export function requireMeshContext(
     userId,
     hopDepth,
     memoryBoundary,
+    // A peer hop is never the owner, whatever the flag says.
+    isOwnerTurn: isOwnerTurn && hopDepth === 0,
   };
 }

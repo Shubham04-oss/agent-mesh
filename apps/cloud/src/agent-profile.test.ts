@@ -12,6 +12,7 @@ const agent: AgentProfileRow = {
   id: "agent_u1",
   organizationId: "org_1",
   ownerUserId: "u1",
+  kind: "personal",
   approvalPolicy: "external_actions",
   onboardedAt: null,
 };
@@ -41,6 +42,8 @@ describe("buildAgentProfileChange", () => {
   it("refuses anyone but the owner", () => {
     expect(buildAgentProfileChange(agent, "u2", { name: "Hal" }, now)).toBeNull();
     expect(buildAgentProfileChange({ ...agent, ownerUserId: null }, "u1", { name: "Hal" }, now)).toBeNull();
+    // Only personal agents have an owner who may edit them here.
+    expect(buildAgentProfileChange({ ...agent, kind: "team" }, "u1", { name: "Hal" }, now)).toBeNull();
   });
 
   it("audits a changed approval policy, and only a change", () => {

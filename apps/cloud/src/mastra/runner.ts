@@ -36,6 +36,8 @@ export interface RunMastraTurnInput {
   taskId?: string;
   hopDepth?: number;
   memoryBoundary?: "none" | "work_only" | "team_shared";
+  /** Only the chat route sets this, after its owner check. See MeshMastraContextMap.isOwnerTurn. */
+  isOwnerTurn?: boolean;
   incomingRole?: "user" | "peer_agent";
   senderAgentId?: string | null;
   onEvent?: (event: MastraStreamEvent) => void | Promise<void>;
@@ -177,6 +179,7 @@ export async function runMastraTurn(input: RunMastraTurnInput): Promise<{
       userId: input.userId,
       hopDepth: input.hopDepth ?? 0,
       memoryBoundary,
+      isOwnerTurn: input.isOwnerTurn === true && (input.hopDepth ?? 0) === 0,
     },
     runMastraTurn,
   );

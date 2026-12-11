@@ -16,6 +16,10 @@
       {
         "name": "AUTH_LIMITER",
         "class_name": "AuthLimiterDO"
+      },
+      {
+        "name": "AGENT_SANDBOX",
+        "class_name": "AgentSandbox"
       }
     ]
   },
@@ -27,6 +31,48 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["AuthLimiterDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["AgentSandbox"]
+    }
+  ],
+  // One Linux sandbox per agent. AgentSandbox starts the Cloudflare-managed `cloudflare/debian-trixie`
+  // image itself (durable_object scheduling policy, public beta), so there is no Dockerfile to build.
+  "containers": [
+    {
+      "class_name": "AgentSandbox",
+      "scheduling_policy": "durable_object"
+    }
+  ],
+  // Local dev runs without Docker; set to true (with Docker running) to test the Linux sandbox locally.
+  "dev": {
+    "enable_containers": false
+  },
+  // Dynamic Workers for runCodeTool (model-written JavaScript, no network, no env).
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
+  // Workers AI embeddings (always called with gateway: { id: CF_AI_GATEWAY_ID }).
+  "ai": {
+    "binding": "AI"
+  },
+  // Provision (metadata index BEFORE the first vector is written; see README):
+  //   wrangler vectorize create agent-mesh-memory --dimensions=1024 --metric=cosine
+  //   wrangler vectorize create-metadata-index agent-mesh-memory --property-name=agentId --type=string
+  "vectorize": [
+    {
+      "binding": "MEMORY_INDEX",
+      "index_name": "agent-mesh-memory"
+    }
+  ],
+  // AI Search instance over the agent-mesh-homes R2 bucket (create it first; see README).
+  "ai_search": [
+    {
+      "binding": "HOME_SEARCH",
+      "instance_name": "agent-mesh-homes-search"
     }
   ],
   "workflows": [

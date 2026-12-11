@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAgentOwner } from "./agent-access.js";
 
 /**
  * The personal agent's owner-editable profile (onboarding and settings):
@@ -27,6 +28,7 @@ export interface AgentProfileRow {
   id: string;
   organizationId: string;
   ownerUserId: string | null;
+  kind: string;
   approvalPolicy: (typeof APPROVAL_POLICIES)[number];
   onboardedAt: Date | null;
 }
@@ -59,7 +61,7 @@ export function buildAgentProfileChange(
   patch: AgentProfilePatch,
   now: Date = new Date(),
 ): AgentProfileChange | null {
-  if (agent.ownerUserId !== userId) return null;
+  if (!isAgentOwner(agent, userId)) return null;
   const set: AgentProfileChange["set"] = { updatedAt: now };
   if (patch.name !== undefined) set.name = patch.name;
   if (patch.avatar !== undefined) set.avatar = patch.avatar;

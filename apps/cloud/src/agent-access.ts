@@ -18,3 +18,11 @@ export function canAccessAgent(
   if (agent.kind === "personal") return Boolean(caller.userId) && agent.ownerUserId === caller.userId;
   return true;
 }
+
+/**
+ * True only for the owner of a personal agent. Shared (team/system) agents have no single owner,
+ * so their chats are never owner turns: owner-only tools (sandbox, code runner, remember) stay off.
+ */
+export function isAgentOwner(agent: AgentAccessRow | undefined | null, userId: string | null): boolean {
+  return Boolean(agent && userId && agent.kind === "personal" && agent.ownerUserId === userId);
+}
