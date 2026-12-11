@@ -514,6 +514,8 @@ app.post("/api/agents/:agentId/chat", async (c) => {
           threadId: parsed.data.threadId,
           prompt: parsed.data.prompt,
           userId,
+          // Owner check is the /api/agents/:agentId/* middleware (personal agent: ownerUserId === userId).
+          isOwnerTurn: true,
           onEvent: async (evt) => {
             await stream.writeSSE({
               event: evt.type,
@@ -540,6 +542,7 @@ app.post("/api/agents/:agentId/chat", async (c) => {
     threadId: parsed.data.threadId,
     prompt: parsed.data.prompt,
     userId,
+    isOwnerTurn: true,
   });
   return c.json(result);
 });

@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../env.js";
-import { createMeshRequestContext } from "./context.js";
+import { createMeshRequestContext, requireMeshContext } from "./context.js";
 import {
   MEMORY_EMBEDDING_DIMENSIONS,
   MEMORY_EMBEDDING_MODEL,
@@ -45,20 +45,32 @@ function baseEnv(overrides: Partial<Env> = {}): Env {
 
 function ctx(
   env: Env,
-  opts: { agentId?: string; hopDepth?: number; memoryBoundary?: "none" | "work_only" | "team_shared" } = {},
+  opts: {
+    agentId?: string;
+    hopDepth?: number;
+    memoryBoundary?: "none" | "work_only" | "team_shared";
+    /** Defaults to an owner chat turn when hopDepth is 0. */
+    isOwnerTurn?: boolean;
+    userId?: string | null;
+  } = {},
 ) {
+  const hopDepth = opts.hopDepth ?? 0;
   return {
     requestContext: createMeshRequestContext(env, {
       organizationId: "org-1",
       agentId: opts.agentId ?? "agent-alice",
       threadId: "thr-1",
       taskId: "task-1",
-      userId: "user-alice",
-      hopDepth: opts.hopDepth ?? 0,
+      userId: opts.userId === undefined ? "user-alice" : opts.userId,
+      hopDepth,
       memoryBoundary: opts.memoryBoundary ?? "work_only",
+      isOwnerTurn: opts.isOwnerTurn ?? hopDepth === 0,
     }),
   } as never;
 }
+
+/** What the routine workflow's cloud fallback builds: hopDepth 0, no user, never an owner turn. */
+const routineFallback = (env: Env) => ctx(env, { userId: null, isOwnerTurn: false });
 
 function fakeSandboxNamespace() {
   const stub = {
@@ -75,6 +87,27 @@ function fakeAi() {
   };
 }
 
+describe("owner turn flag", () => {
+  it("is false unless the chat route sets it, and never true on a peer hop", () => {
+    const base = {
+      organizationId: "org-1",
+      agentId: "agent-alice",
+      threadId: "t",
+      taskId: "k",
+      userId: "user-alice",
+      memoryBoundary: "work_only" as const,
+    };
+    const env = baseEnv();
+    expect(requireMeshContext(createMeshRequestContext(env, { ...base, hopDepth: 0 })).isOwnerTurn).toBe(false);
+    expect(
+      requireMeshContext(createMeshRequestContext(env, { ...base, hopDepth: 0, isOwnerTurn: true })).isOwnerTurn,
+    ).toBe(true);
+    expect(
+      requireMeshContext(createMeshRequestContext(env, { ...base, hopDepth: 1, isOwnerTurn: true })).isOwnerTurn,
+    ).toBe(false);
+  });
+});
+
 describe("sandbox tools", () => {
   it("addresses the sandbox by the trusted agentId, never by tool input", async () => {
     const { ns, getByName, stub } = fakeSandboxNamespace();
@@ -82,11 +115,26 @@ describe("sandbox tools", () => {
     const res = await sandboxExecTool.execute!({ command: "echo hi", timeoutSeconds: 5 }, ctx(env));
     expect(res).toMatchObject({ ok: true, output: "ok" });
     expect(getByName).toHaveBeenCalledWith("agent-alice");
-    expect(stub.exec).toHaveBeenCalledWith("echo hi", 5000);
+    // Seconds, not milliseconds: AgentSandbox.exec clamps to 60 s.
+    expect(stub.exec).toHaveBeenCalledWith("echo hi", 5);
 
     await sandboxWriteFileTool.execute!({ path: "src/main.py", content: "print(1)" }, ctx(env, { agentId: "agent-bob" }));
     expect(getByName).toHaveBeenLastCalledWith("agent-bob");
     expect(stub.writeFile).toHaveBeenCalledWith("src/main.py", "print(1)");
+  });
+
+  it("refuses every sandbox tool on non-owner turns (routine fallback, hopDepth 0)", async () => {
+    const { ns, getByName } = fakeSandboxNamespace();
+    const env = baseEnv({ AGENT_SANDBOX: ns, LOADER: { load: vi.fn() } as never });
+    const turn = routineFallback(env);
+    for (const res of [
+      await sandboxExecTool.execute!({ command: "id", timeoutSeconds: 5 }, turn),
+      await sandboxWriteFileTool.execute!({ path: "a.txt", content: "x" }, turn),
+      await runCodeTool.execute!({ code: "return 1" }, turn),
+    ]) {
+      expect(res).toMatchObject({ ok: false, error: expect.stringMatching(/owner/) });
+    }
+    expect(getByName).not.toHaveBeenCalled();
   });
 
   it("refuses every sandbox tool on teammate requests (hopDepth > 0)", async () => {
@@ -138,6 +186,7 @@ describe("AgentSandbox Durable Object", () => {
         calls.push({ op: "exec", args });
         const big = new TextEncoder().encode("x".repeat(40_000));
         return {
+          pid: 42,
           stdout: new ReadableStream({
             start(c) {
               c.enqueue(big);
@@ -209,6 +258,79 @@ describe("AgentSandbox Durable Object", () => {
   });
 });
 
+describe("AgentSandbox output deadline", () => {
+  /** exec #1 is `mkdir`; exec #2 is the command, whose stdout never closes (a background job holds it). */
+  function hangingContainer(exitCode: Promise<number>) {
+    const calls: unknown[][] = [];
+    const cancel = vi.fn();
+    let running = false;
+    const container = {
+      get running() {
+        return running;
+      },
+      start: () => {
+        running = true;
+      },
+      setInactivityTimeout: async () => undefined,
+      exec: async (...args: unknown[]) => {
+        calls.push(args);
+        const argv = args[0] as string[];
+        if (argv[0] === "timeout") {
+          return {
+            pid: 77,
+            stdout: new ReadableStream({
+              start(c) {
+                c.enqueue(new TextEncoder().encode("started\n"));
+              },
+              cancel,
+            }),
+            exitCode,
+          };
+        }
+        return { pid: 1, stdout: null, exitCode: Promise.resolve(0) };
+      },
+    };
+    return {
+      state: { container, blockConcurrencyWhile: async (fn: () => Promise<unknown>) => fn() },
+      calls,
+      cancel,
+    };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  it("returns shortly after the command exits even if a background job keeps stdout open", async () => {
+    vi.useFakeTimers();
+    const { AgentSandbox, SANDBOX_EXIT_GRACE_MS } = await import("../durable-objects/agent-sandbox.js");
+    const { state, calls, cancel } = hangingContainer(Promise.resolve(0));
+    const pending = new AgentSandbox(state as never, baseEnv()).exec("node server.js &", 30);
+    await vi.advanceTimersByTimeAsync(SANDBOX_EXIT_GRACE_MS);
+    const result = await pending;
+
+    expect(result).toMatchObject({ exitCode: 0, output: "started\n", stoppedBackgroundProcesses: true });
+    expect(cancel).toHaveBeenCalled();
+    // The leftover process group is killed (bash builtin kill, pid of `timeout` = group leader).
+    expect(calls.at(-1)![0]).toEqual(["bash", "-c", 'kill -KILL -- "-$1" "$1"', "bash", "77"]);
+  });
+
+  it("gives up at timeout + 6 s when the process never exits", async () => {
+    vi.useFakeTimers();
+    const { AgentSandbox } = await import("../durable-objects/agent-sandbox.js");
+    const { state, cancel } = hangingContainer(new Promise<number>(() => {}));
+    let done = false;
+    const pending = new AgentSandbox(state as never, baseEnv()).exec("sleep 999", 2).then((r) => {
+      done = true;
+      return r;
+    });
+    await vi.advanceTimersByTimeAsync(7_900);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    const result = await pending;
+    expect(result).toMatchObject({ exitCode: null, timedOut: true, stoppedBackgroundProcesses: true });
+    expect(cancel).toHaveBeenCalled();
+  });
+});
+
 describe("runCode tool (Dynamic Worker)", () => {
   function fakeLoader(run: () => Promise<unknown>) {
     const load = vi.fn((_code: Record<string, unknown>) => ({ getEntrypoint: () => ({ run }) }));
@@ -226,6 +348,24 @@ describe("runCode tool (Dynamic Worker)", () => {
     expect(code.limits).toEqual({ cpuMs: 1000 });
     expect((code.modules as Record<string, string>)["code.js"]).toContain("return 6 * 7;");
     expect(JSON.stringify(code)).not.toContain(SECRETS.ANTHROPIC_API_KEY);
+  });
+
+  it("caps the result and logs inside the isolate, before they cross RPC", async () => {
+    const { loader, load } = fakeLoader(async () => ({ result: "", logs: [], truncated: false }));
+    await runCodeTool.execute!(
+      { code: "for (let i = 0; i < 1000; i++) console.log('y'.repeat(1000)); return 'x'.repeat(1e6);" },
+      ctx(baseEnv({ LOADER: loader })),
+    );
+    // Run the generated module for real, with a stand-in for the workerd-only import.
+    const source = (load.mock.calls[0]![0].modules as Record<string, string>)["code.js"]!.replace(
+      'import { WorkerEntrypoint } from "cloudflare:workers";',
+      "class WorkerEntrypoint {}",
+    );
+    const mod = await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(source)}`);
+    const out = await new mod.Code().run();
+    expect(out.result.length).toBe(16 * 1024);
+    expect(out.logs.join("").length).toBe(16 * 1024);
+    expect(out.truncated).toBe(true);
   });
 
   it("returns errors from the code as a failed result", async () => {
@@ -291,7 +431,7 @@ describe("vector memory tools", () => {
     const env = baseEnv({ AI: ai as never, MEMORY_INDEX: index as never });
 
     const peerWrite = await rememberTool.execute!({ text: "injected" }, ctx(env, { hopDepth: 1 }));
-    expect(peerWrite).toMatchObject({ ok: false, error: expect.stringMatching(/peer/) });
+    expect(peerWrite).toMatchObject({ ok: false, error: expect.stringMatching(/owner/) });
     const blocked = await recallTool.execute!(
       { query: "anything", topK: 3 },
       ctx(env, { hopDepth: 1, memoryBoundary: "none" }),
@@ -300,6 +440,23 @@ describe("vector memory tools", () => {
     expect(ai.run).not.toHaveBeenCalled();
     expect(index.upsert).not.toHaveBeenCalled();
     expect(index.query).not.toHaveBeenCalled();
+  });
+
+  it("lets peers recall only under team_shared, and refuses remember on routine-fallback turns", async () => {
+    const ai = fakeAi();
+    const index = { upsert: vi.fn(), query: vi.fn(async () => ({ count: 0, matches: [] })) };
+    const env = baseEnv({ AI: ai as never, MEMORY_INDEX: index as never });
+
+    const workOnly = await recallTool.execute!({ query: "q", topK: 3 }, ctx(env, { hopDepth: 1, memoryBoundary: "work_only" }));
+    expect(workOnly).toMatchObject({ ok: false, error: expect.stringMatching(/team_shared/) });
+    expect(index.query).not.toHaveBeenCalled();
+
+    const shared = await recallTool.execute!({ query: "q", topK: 3 }, ctx(env, { hopDepth: 1, memoryBoundary: "team_shared" }));
+    expect(shared).toEqual({ ok: true, memories: [] });
+
+    const routine = await rememberTool.execute!({ text: "injected" }, routineFallback(env));
+    expect(routine).toMatchObject({ ok: false, error: expect.stringMatching(/owner/) });
+    expect(index.upsert).not.toHaveBeenCalled();
   });
 
   it("reports 'not configured' without Workers AI or Vectorize", async () => {
@@ -339,6 +496,16 @@ describe("searchDocuments tool", () => {
       ok: true,
       results: [{ path: "workspace/launch.md", snippet: "Deploy Friday", score: 0.9 }],
     });
+  });
+
+  it("refuses teammate requests unless memoryBoundary is team_shared", async () => {
+    const search = vi.fn(async () => ({ search_query: "x", chunks: [] }));
+    const env = baseEnv({ HOME_SEARCH: { search } as never });
+    const workOnly = await searchDocumentsTool.execute!({ query: "x", maxResults: 3 }, ctx(env, { hopDepth: 1, memoryBoundary: "work_only" }));
+    expect(workOnly).toMatchObject({ ok: false, error: expect.stringMatching(/team_shared/) });
+    expect(search).not.toHaveBeenCalled();
+    const shared = await searchDocumentsTool.execute!({ query: "x", maxResults: 3 }, ctx(env, { hopDepth: 1, memoryBoundary: "team_shared" }));
+    expect(shared).toEqual({ ok: true, results: [] });
   });
 
   it("refuses under memoryBoundary 'none' and reports 'not configured' without the binding", async () => {

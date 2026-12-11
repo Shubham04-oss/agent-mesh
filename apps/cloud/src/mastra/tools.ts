@@ -556,7 +556,16 @@ const notConfigured = (what: string) => ({ ok: false, error: `${what} is not con
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 const SANDBOX_OWNER_ONLY =
-  "Sandbox denied: only the agent's owner can use its sandbox (incoming teammate requests cannot).";
+  "Sandbox denied: only the agent's owner, chatting with it directly, can use its sandbox (not teammates, routines, or triggers).";
+
+/** Peers may read memory/home-file search results only under an explicit `team_shared` grant. */
+function memoryReadDenied(hopDepth: number, memoryBoundary: string, what: string): string | null {
+  if (memoryBoundary === "none") return `Access denied: memoryBoundary='none' blocks ${what}.`;
+  if (hopDepth > 0 && memoryBoundary !== "team_shared") {
+    return `Access denied: teammate requests need memoryBoundary='team_shared' for ${what}.`;
+  }
+  return null;
+}
 
 /**
  * Runs a shell command inside this agent's own sandbox container (owner turns only).
@@ -564,7 +573,7 @@ const SANDBOX_OWNER_ONLY =
 export const sandboxExecTool = createTool({
   id: "sandbox-exec",
   description:
-    "Run a bash command in your private Linux sandbox (Debian with Node.js 24, cwd /workspace, no internet). Use it when you need Linux tools or files that persist across calls (read files with `cat`); for a quick calculation prefer runCodeTool. Files are kept while you keep working (about 10 minutes idle). Output is capped at 16 KB.",
+    "Run a bash command in your private Linux sandbox (Debian with Node.js 24, cwd /workspace, no internet). Use it when you need Linux tools or files that persist across calls (read files with `cat`); for a quick calculation prefer runCodeTool. Files are kept while you keep working (about 10 minutes idle); background processes that keep its output open are stopped when it returns. Output is capped at 16 KB.",
   inputSchema: z.object({
     command: z.string().min(1).max(4000).describe("Shell command, run with `bash -c`"),
     timeoutSeconds: z.number().int().min(1).max(60).default(30),
@@ -575,14 +584,15 @@ export const sandboxExecTool = createTool({
     output: z.string().optional(),
     truncated: z.boolean().optional(),
     timedOut: z.boolean().optional(),
+    stoppedBackgroundProcesses: z.boolean().optional(),
     error: z.string().optional(),
   }),
   execute: async ({ command, timeoutSeconds }, { requestContext }) => {
-    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
-    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    const { env, agentId, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) return { ok: false, error: SANDBOX_OWNER_ONLY };
     if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
     try {
-      const result = await env.AGENT_SANDBOX.getByName(agentId).exec(command, timeoutSeconds * 1000);
+      const result = await env.AGENT_SANDBOX.getByName(agentId).exec(command, timeoutSeconds);
       return { ok: true, ...result };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
@@ -606,8 +616,8 @@ export const sandboxWriteFileTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ path, content }, { requestContext }) => {
-    const { env, agentId, hopDepth } = requireMeshContext(requestContext);
-    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    const { env, agentId, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) return { ok: false, error: SANDBOX_OWNER_ONLY };
     if (!env.AGENT_SANDBOX) return notConfigured("Sandbox (AGENT_SANDBOX)");
     try {
       const safePath = normalizeAgentHomePath(path);
@@ -641,8 +651,8 @@ export const runCodeTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ code }, { requestContext }) => {
-    const { env, hopDepth } = requireMeshContext(requestContext);
-    if (hopDepth > 0) return { ok: false, error: SANDBOX_OWNER_ONLY };
+    const { env, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) return { ok: false, error: SANDBOX_OWNER_ONLY };
     if (!env.LOADER) return notConfigured("Code runner (LOADER)");
 
     const worker = env.LOADER.load({
@@ -651,15 +661,23 @@ export const runCodeTool = createTool({
       modules: {
         "code.js": [
           'import { WorkerEntrypoint } from "cloudflare:workers";',
-          "const format = (v) => (typeof v === 'string' ? v : JSON.stringify(v));",
+          // Output is capped inside the isolate so a huge result never crosses RPC.
+          `const MAX = ${RUN_CODE_MAX_OUTPUT_CHARS};`,
+          "const format = (v) => { try { return typeof v === 'string' ? v : String(JSON.stringify(v)); } catch { return String(v); } };",
           "export class Code extends WorkerEntrypoint {",
           "  async run() {",
-          "    const logs = [];",
-          "    const console = { log: (...v) => logs.push(v.map(format).join(' ')) };",
-          "    const result = await (async () => {",
+          "    const logs = []; let logChars = 0; let truncated = false;",
+          "    const console = { log: (...v) => {",
+          "      if (logChars >= MAX) { truncated = true; return; }",
+          "      const line = v.map(format).join(' ').slice(0, MAX - logChars);",
+          "      logChars += line.length; logs.push(line);",
+          "    } };",
+          "    const value = await (async () => {",
           code,
           "    })();",
-          "    return { result: result === undefined ? undefined : format(result), logs };",
+          "    let result = value === undefined ? '' : format(value);",
+          "    if (result.length > MAX) { result = result.slice(0, MAX); truncated = true; }",
+          "    return { result, logs, truncated };",
           "  }",
           "}",
         ].join("\n"),
@@ -672,7 +690,7 @@ export const runCodeTool = createTool({
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const entry = worker.getEntrypoint("Code") as unknown as {
-        run(): Promise<{ result?: string; logs: string[] }>;
+        run(): Promise<{ result: string; logs: string[]; truncated: boolean }>;
       };
       const out = await Promise.race([
         entry.run(),
@@ -683,13 +701,21 @@ export const runCodeTool = createTool({
           );
         }),
       ]);
-      const result = out.result ?? "";
-      const logs = out.logs.join("\n");
+      // Re-check the caps here too: the generated module is untrusted and can rewrite its wrapper.
+      const result = String(out.result ?? "").slice(0, RUN_CODE_MAX_OUTPUT_CHARS);
+      const logs = (Array.isArray(out.logs) ? out.logs : []).map(String);
+      let budget = RUN_CODE_MAX_OUTPUT_CHARS;
+      const keptLogs: string[] = [];
+      for (const line of logs) {
+        if (budget <= 0) break;
+        keptLogs.push(line.slice(0, budget));
+        budget -= line.length;
+      }
       return {
         ok: true,
-        result: result.slice(0, RUN_CODE_MAX_OUTPUT_CHARS),
-        logs: logs ? logs.slice(0, RUN_CODE_MAX_OUTPUT_CHARS).split("\n") : [],
-        truncated: result.length > RUN_CODE_MAX_OUTPUT_CHARS || logs.length > RUN_CODE_MAX_OUTPUT_CHARS,
+        result,
+        logs: keptLogs,
+        truncated: out.truncated === true || budget < 0 || keptLogs.length < logs.length || String(out.result ?? "").length > RUN_CODE_MAX_OUTPUT_CHARS,
       };
     } catch (err) {
       return { ok: false, error: errorMessage(err) };
@@ -720,7 +746,7 @@ async function embed(
 }
 
 /**
- * Stores a fact in this agent's vector memory (tagged agentId/organizationId; owner turns only).
+ * Stores a fact in this agent's vector memory (tagged agentId/organizationId; direct owner turns only).
  */
 export const rememberTool = createTool({
   id: "remember",
@@ -735,11 +761,11 @@ export const rememberTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ text }, { requestContext }) => {
-    const { env, organizationId, agentId, hopDepth } = requireMeshContext(requestContext);
-    if (hopDepth > 0) {
+    const { env, organizationId, agentId, isOwnerTurn } = requireMeshContext(requestContext);
+    if (!isOwnerTurn) {
       return {
         ok: false,
-        error: "Remember denied: incoming peer requests cannot modify this agent's memory.",
+        error: "Remember denied: only the agent's owner, chatting with it directly, can add memories.",
       };
     }
     if (!env.AI) return notConfigured("Workers AI (AI)");
@@ -763,7 +789,7 @@ export const rememberTool = createTool({
 });
 
 /**
- * Semantic search over this agent's own vector memory (blocked under memoryBoundary "none").
+ * Semantic search over this agent's own vector memory (peers need memoryBoundary "team_shared").
  */
 export const recallTool = createTool({
   id: "recall",
@@ -781,10 +807,10 @@ export const recallTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ query, topK }, { requestContext }) => {
-    const { env, organizationId, agentId, memoryBoundary } = requireMeshContext(requestContext);
-    if (memoryBoundary === "none") {
-      return { ok: false, error: "Access denied: memoryBoundary='none' blocks recalling memory." };
-    }
+    const { env, organizationId, agentId, hopDepth, memoryBoundary } =
+      requireMeshContext(requestContext);
+    const denied = memoryReadDenied(hopDepth, memoryBoundary, "recalling memory");
+    if (denied) return { ok: false, error: denied };
     if (!env.AI) return notConfigured("Workers AI (AI)");
     if (!env.MEMORY_INDEX) return notConfigured("Vector memory (MEMORY_INDEX)");
     try {
@@ -826,10 +852,9 @@ export const searchDocumentsTool = createTool({
     error: z.string().optional(),
   }),
   execute: async ({ query, maxResults }, { requestContext }) => {
-    const { env, agentId, memoryBoundary } = requireMeshContext(requestContext);
-    if (memoryBoundary === "none") {
-      return { ok: false, error: "Access denied: memoryBoundary='none' blocks searching home files." };
-    }
+    const { env, agentId, hopDepth, memoryBoundary } = requireMeshContext(requestContext);
+    const denied = memoryReadDenied(hopDepth, memoryBoundary, "searching home files");
+    if (denied) return { ok: false, error: denied };
     if (!env.HOME_SEARCH) return notConfigured("Document search (HOME_SEARCH)");
     const prefix = agentHomePrefix(agentId);
     const folder = prefix.slice(0, -1); // "agents/<id>/home"
