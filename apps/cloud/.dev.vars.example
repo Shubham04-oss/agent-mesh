@@ -1,0 +1,26 @@
+# Local secrets for `wrangler dev` (copy to apps/cloud/.dev.vars, which is gitignored).
+# Values here override wrangler.jsonc vars. Placeholders only: never commit real values.
+# In production these are Worker secrets: `wrangler secret put <NAME>` (see the WorkOS PR checklist).
+
+# Dev-only behaviour (POST /api/dev/sign-in, demo-org route, shared daemon token) needs exactly:
+ENVIRONMENT=development
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/agent_mesh
+WEB_ORIGIN=http://localhost:5173
+
+# WorkOS (dashboard > API Keys). Leave empty to use only the development sign-in locally.
+WORKOS_API_KEY=
+WORKOS_CLIENT_ID=
+# Any random string of at least 32 characters (e.g. `openssl rand -base64 32`).
+WORKOS_COOKIE_PASSWORD=
+WORKOS_WEBHOOK_SECRET=
+
+# Cloudflare AI Gateway ("mandate")
+CF_ACCOUNT_ID=
+CF_AIG_TOKEN=
+ANTHROPIC_API_KEY=
+
+# Composio
+COMPOSIO_API_KEY=
+COMPOSIO_WEBHOOK_SECRET=
+
+DAEMON_DEVICE_TOKEN=dev-local-token

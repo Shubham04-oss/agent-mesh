@@ -111,13 +111,6 @@
       "simple": { "limit": 5, "period": 60 }
     }
   ],
-  // Uncomment once your domain is onboarded to Cloudflare Email Service, and set EMAIL_FROM
-  // (e.g. "Agent Mesh <login@your-domain>") so sign-in codes are emailed:
-  // "send_email": [
-  //   {
-  //     "name": "EMAIL"
-  //   }
-  // ],
   // Uncomment once your AWS RDS/Aurora Postgres Hyperdrive ID is provisioned:
   // "hyperdrive": [
   //   {
@@ -128,7 +121,7 @@
   // Production is the default. Local `wrangler dev` reads apps/cloud/.dev.vars (gitignored),
   // which overrides these vars; set ENVIRONMENT=development and WEB_ORIGIN there for local dev.
   // In production set WEB_ORIGIN (comma-separated web origins) as a Worker variable; without it
-  // no browser origin is trusted for CORS or Better Auth.
+  // no browser origin is trusted for CORS, and Google sign-in has nowhere to return to.
   "vars": {
     "ENVIRONMENT": "production",
     "CF_AI_GATEWAY_ID": "mandate"

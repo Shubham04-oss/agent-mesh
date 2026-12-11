@@ -2,7 +2,7 @@ import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
 import { schema } from "@agent-mesh/db";
 import { MAX_DELEGATION_HOP_DEPTH, OfflinePolicySchema } from "@agent-mesh/shared";
-import { withDb } from "../auth.js";
+import { withDb } from "../db.js";
 import type { Env } from "../env.js";
 import { requireMeshContext } from "./context.js";
 import {

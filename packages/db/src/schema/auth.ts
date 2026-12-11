@@ -9,8 +9,10 @@ import {
 import { orchestrationModeEnum, teamKindEnum } from "./enums";
 
 /**
- * Better Auth core + Organizations/Teams/Invitations + Enterprise OIDC/WorkOS-ready schema.
- * Lives in AWS RDS/Aurora Postgres (pooled via Cloudflare Hyperdrive).
+ * Auth and tenancy. WorkOS User Management is the source of truth for users, organizations and
+ * memberships; these tables mirror them keyed by WorkOS ids (user.id = WorkOS user id,
+ * organization.workos_organization_id, member.id = WorkOS membership id), written on sign-in and
+ * by the WorkOS webhook. Lives in AWS RDS/Aurora Postgres (pooled via Cloudflare Hyperdrive).
  */
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
@@ -22,54 +24,14 @@ export const user = pgTable("user", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
-export const session = pgTable(
-  "session",
-  {
-    id: text("id").primaryKey(),
-    expiresAt: timestamp("expires_at").notNull(),
-    token: text("token").notNull().unique(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    ipAddress: text("ip_address"),
-    userAgent: text("user_agent"),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    activeOrganizationId: text("active_organization_id"),
-    activeTeamId: text("active_team_id"),
-  },
-  (table) => [index("session_user_id_idx").on(table.userId)],
-);
-
-export const account = pgTable(
-  "account",
-  {
-    id: text("id").primaryKey(),
-    accountId: text("account_id").notNull(),
-    providerId: text("provider_id").notNull(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    accessToken: text("access_token"),
-    refreshToken: text("refresh_token"),
-    idToken: text("id_token"),
-    accessTokenExpiresAt: timestamp("access_token_expires_at"),
-    refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
-    scope: text("scope"),
-    password: text("password"),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
-  },
-  (table) => [index("account_user_id_idx").on(table.userId)],
-);
-
-export const verification = pgTable("verification", {
+/**
+ * WorkOS webhook events already applied (idempotency by event id). Users, organizations and
+ * memberships themselves live in WorkOS; the tables above are Postgres mirrors keyed by WorkOS ids.
+ */
+export const workosWebhookEvents = pgTable("workos_webhook_events", {
   id: text("id").primaryKey(),
-  identifier: text("identifier").notNull(),
-  value: text("value").notNull(),
-  expiresAt: timestamp("expires_at").notNull(),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  event: text("event").notNull(),
+  receivedAt: timestamp("received_at").notNull().defaultNow(),
 });
 
 export const organization = pgTable("organization", {

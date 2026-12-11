@@ -1,7 +1,7 @@
 import type { RequestContext } from "@mastra/core/request-context";
 import { schema } from "@agent-mesh/db";
 import type { ChatMessageRecord } from "@agent-mesh/shared";
-import { withDb } from "../auth.js";
+import { withDb } from "../db.js";
 import type { Env } from "../env.js";
 import { createMeshRequestContext } from "./context.js";
 import {

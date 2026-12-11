@@ -6,7 +6,7 @@ Before building or changing UI in `apps/web`, read [`DESIGN.md`](./DESIGN.md) (t
 
 ## 1. Storage Boundaries (Strict)
 * **AWS Postgres (`packages/db`)** is strictly the relational source of truth:
-  * Auth & Tenancy (Better Auth): `user`, `session`, `account`, `verification`, `organization` (`workos_organization_id`), `member`, `team` (`human` | `hybrid` | `agentic`), `team_member`, `invitation`, `sso_provider`.
+  * Auth & Tenancy: **WorkOS User Management is the source of truth** for users, organizations and memberships (headless auth in `apps/cloud/src/auth/`). Postgres keeps mirrors keyed by WorkOS ids: `user` (`id` = WorkOS user id), `organization` (`workos_organization_id`), `member` (`id` = WorkOS membership id), written on sign-in and by `POST /api/workos/webhooks` (idempotent via `workos_webhook_events`). Also `team` (`human` | `hybrid` | `agentic`), `team_member`, `invitation`, `sso_provider`. Sessions are WorkOS sealed-session cookies; there are no session/account/verification tables.
   * Mesh Core: `agents`, `team_agent`, `agent_grants`, `routines`, `threads` *(lightweight metadata index only)*, `tasks`, `approvals`, `usage_events`, `tool_connections`, `trigger_subscriptions`, `skills`, `audit_logs`, `daemon_devices`.
 * **NEVER add a high-churn `messages` table to Postgres.** All hot chat turns, tool call streams, and CLI `provider_session_id`s live in **Cloudflare `AgentActorDO` SQLite** (`apps/cloud/src/durable-objects/agent-actor.ts`) and cold-archive as JSONL to **Cloudflare R2**.
 * Always use existing `pgEnum`s from `packages/db/src/schema/enums.ts`—never introduce untyped status/kind strings. Run `pnpm db:generate` whenever changing `packages/db/src/schema/*`.
