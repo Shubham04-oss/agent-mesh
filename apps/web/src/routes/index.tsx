@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { avatarOf, type AvatarId } from "../lib/onboarding";
+import { auth, describeAuthError, devSignIn } from "../lib/auth-client";
 import type {
   AgentRuntimeType,
   ChatMessageRecord,
@@ -186,21 +187,21 @@ function PlaygroundPage() {
     [myAgentId, selectedAgentId, refreshApprovals, loadAgentHome, loadPersistedMessages],
   );
 
-  // Check existing Better Auth session on mount (only load org data once activeOrganizationId is set)
+  // Check the existing session on mount (only load org data once an organization is active)
   useEffect(() => {
-    fetch("/api/auth/get-session", { credentials: "include" })
+    fetch("/api/auth/session", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then(
         (
           data: {
             user?: { email: string };
-            session?: { activeOrganizationId?: string | null };
+            organizationId?: string | null;
           } | null,
         ) => {
-          if (!data?.user?.email || !data.session?.activeOrganizationId) setRouting(false);
+          if (!data?.user?.email || !data.organizationId) setRouting(false);
           if (data?.user?.email) {
             setAuthUser(data.user.email);
-            if (data.session?.activeOrganizationId) {
+            if (data.organizationId) {
               setAuthMsg(`Signed in as ${data.user.email}`);
               void refreshFleet(true);
             } else {
@@ -282,26 +283,11 @@ function PlaygroundPage() {
     setAuthMsg("Signing into your central personal agent...");
     try {
       const email = "alice@acme.local";
-      const password = "playground-password-123";
 
-      let res = await fetch("/api/auth/sign-in/email", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ email, password }),
-      });
-
-      if (!res.ok) {
-        res = await fetch("/api/auth/sign-up/email", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ name: "Alice Founder", email, password }),
-        });
-      }
-
-      if (!res.ok) {
-        setAuthMsg(`Auth failed (${res.status}): ${await res.text()}`);
+      // Development-only sign-in (no WorkOS); 404 on any other environment.
+      const { error } = await devSignIn({ email, name: "Alice Founder" });
+      if (error) {
+        setAuthMsg(`Dev sign-in failed: ${describeAuthError(error)}`);
         return;
       }
 
@@ -309,13 +295,7 @@ function PlaygroundPage() {
         method: "POST",
         credentials: "include",
       });
-
-      await fetch("/api/auth/organization/set-active", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ organizationId: "org-demo" }),
-      });
+      await auth.setActiveOrganization("org-demo");
 
       setAuthUser(email);
       setAuthMsg(`Signed in as ${email} (Acme AI · org-demo)`);
@@ -545,7 +525,7 @@ function PlaygroundPage() {
         <span>{authMsg}</span>
         <span style={{ color: wsConnected ? "#3fb950" : "#8b949e" }}>
           DO WebSocket ({selectedAgentId}):{" "}
-          {wsConnected ? "● LIVE" : "reconnecting..."}
+          {wsConnected ? "Live" : "reconnecting..."}
         </span>
       </div>
 
@@ -592,7 +572,7 @@ function PlaygroundPage() {
                 <span style={{ color: isMine ? "#3fb950" : "#8b949e", fontWeight: isMine ? 700 : 400 }}>
                   {isMine ? "★ MY CENTRAL AGENT" : agent.kind.toUpperCase()}
                 </span>
-                <span style={{ color: "#a371f7" }}>● ALWAYS-ON WEB</span>
+                <span style={{ color: "#a371f7" }}>ALWAYS-ON WEB</span>
               </div>
               <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4, display: "flex", alignItems: "center", gap: 8 }}>
                 {agent.avatar ? <AgentMoon avatar={agent.avatar} /> : null}

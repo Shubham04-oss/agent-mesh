@@ -108,6 +108,7 @@ Sources: tokens live in `apps/web/src/styles/tokens.css` (color, surface, radius
   Need a new one? Draw it there in that style; don't add an icon library.
   Why: one stroke language across the product (better-ui).
 - **Logos:** `public/brand/oryxa-mark-night.svg` (on dark), `oryxa-mark-light.svg` (on light), `oryxa-app-icon.svg` (the favicon). In React use `<OryxaMark>` / `<OryxaLogo>` (`components/auth/logo.tsx`): the ring takes `currentColor` and the square stays brand gold.
+- **No status or indicator dots.** That means no online, connected or running dots, no "needs you" dots, and no unread or round count badges (owner's rule). Where a dot would carry meaning, use words ("Needs you", "Connected") or a warm text colour. Spinners are a thin arc (`SpinnerIcon`), never an orbiting dot. An agent's moon is its avatar, not a status marker.
 
 ## Inputs and forms
 
@@ -238,7 +239,7 @@ Values come from transitions.dev's `_root.css` (in `motion.css`). Pick a token b
 | Springs, gestures, layout animation | `motion` | planned: auth motion is CSS; add `motion` with `MotionConfig reducedMotion="user"` for the first spring or drag |
 | Toasts | `sonner` (one `<Toaster />` in `__root.tsx`) | in use |
 | OTP input | Base UI `OTPField` (stable since 1.6) | in use; `input-otp` was dropped so we carry one primitive library |
-| Auth | `better-auth/react` + `emailOTPClient` | in use |
+| Auth | `lib/auth-client.ts`: `fetch` to the worker’s `/api/auth/*` (WorkOS behind it, our own pages) | in use |
 | Command palette | Base UI `Autocomplete` (documented command-palette example) first; `cmdk` only if it falls short (no release since 2025-03) | planned |
 | Mobile drawer | Base UI `Drawer` (swipe to dismiss, snap points) | planned; not vaul (unmaintained) |
 | Forms | `@tanstack/react-form` + `@tanstack/react-form-start` (Standard Schema, so Zod 4 plugs in; server validation for Start) | planned: auth forms are small `useState` forms today |

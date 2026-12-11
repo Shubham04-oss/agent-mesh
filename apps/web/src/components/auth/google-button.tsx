@@ -1,17 +1,18 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { Button, GoogleMark } from "../ui";
-import { authCall, authClient, describeAuthError } from "../../lib/auth-client";
+import { googleSignInUrl } from "../../lib/auth-client";
 import { clearGooglePending, lastSignInMethod, markGooglePending } from "../../lib/last-sign-in";
 
 const TOAST_ID = "google-sign-in";
 
 /**
- * Starts Google sign-in. Better Auth answers with Google's URL and the client
- * redirects; Google returns to the cloud worker, which lands back on `/` (`/welcome` for a
- * new account), or on `/sign-in?error=…` when Google sign-in didn't finish (that error shows
- * here as a toast). "Last used" is recorded only once the session exists
- * (lib/last-sign-in.ts › useSettleGoogleSignIn), never on the click.
+ * Starts Google sign-in: a full-page navigation to /api/auth/google. The
+ * worker returns the browser to `/`, or to `/sign-in?error=google_failed`
+ * when Google sign-in didn't finish (shown here as a toast). "Last used" is
+ * recorded only once the session exists (lib/last-sign-in.ts ›
+ * useSettleGoogleSignIn), never on the click; a bfcache restore (Back from
+ * Google) frees the busy button.
  */
 export function GoogleButton({ label, style, className }: { label: string; style?: CSSProperties; className?: string }) {
   const [pending, setPending] = useState(false);
@@ -43,30 +44,13 @@ export function GoogleButton({ label, style, className }: { label: string; style
     });
   }, []);
 
-  async function onClick() {
+  function onClick() {
     setPending(true);
-    const origin = window.location.origin;
     markGooglePending();
-    const { error } = await authCall(() =>
-      authClient.signIn.social({
-        provider: "google",
-        callbackURL: `${origin}/`,
-        // A first Google sign-in creates the account: set up the agent first.
-        newUserCallbackURL: `${origin}/welcome`,
-        errorCallbackURL: `${origin}/sign-in`,
-      }),
-    );
-    if (error) {
-      setPending(false);
-      clearGooglePending();
-      toast.error(describeAuthError(error), {
-        id: TOAST_ID,
-        description: "Use your email instead for now.",
-        duration: Number.POSITIVE_INFINITY,
-      });
-      return;
-    }
-    // The browser is navigating to Google; keep the busy state.
+    // A full-page redirect flow: the worker sends the browser to Google and
+    // back to `return` (a new account then goes on to /welcome), or to
+    // /sign-in?error=google_failed.
+    window.location.assign(googleSignInUrl("/"));
   }
 
   return (
@@ -78,15 +62,15 @@ export function GoogleButton({ label, style, className }: { label: string; style
 }
 
 /**
- * Copy for the `error` Better Auth puts on errorCallbackURL. The param is
+ * Copy for the `error` the worker puts on /sign-in after Google. The param is
  * never echoed, and no message says whether an account exists.
  */
 export function describeGoogleError(code: string): string {
   switch (code) {
     case "access_denied":
       return "Google sign-in was cancelled.";
-    case "email_not_found":
-      return "Google didn’t share an email address with us.";
+    case "not_configured":
+      return "Google sign-in isn’t set up on this server yet.";
     default:
       return "Google sign-in didn’t finish.";
   }
