@@ -30,10 +30,9 @@ export async function withDb<T>(env: Env, fn: (db: MeshDb) => Promise<T>): Promi
   }
 }
 
-/** emailOTP routes other than sending a sign-in code and signing in with it. */
+/** emailOTP routes other than sending a code, signing in with it, and verifying a sign-up. */
 export const DISABLED_EMAIL_OTP_PATHS = [
   "/email-otp/check-verification-otp",
-  "/email-otp/verify-email",
   "/email-otp/request-password-reset",
   "/forget-password/email-otp",
   "/email-otp/reset-password",
@@ -42,6 +41,9 @@ export const DISABLED_EMAIL_OTP_PATHS = [
 ] as const;
 
 export function createAuth(env: Env, db: MeshDb) {
+  // Development skips email verification for password sign-ups (and treats new users as
+  // verified) so the dev quick sign-in and scripts/e2e-playground.ts work without email.
+  const isDevelopment = env.ENVIRONMENT === "development";
 
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
@@ -64,21 +66,30 @@ export function createAuth(env: Env, db: MeshDb) {
         invitation: schema.invitation,
       },
     }),
+    // Password sign-up creates an unverified user and emails an 8-digit email-verification code; no
+    // session exists until POST /email-otp/verify-email (email, otp and the same password) succeeds.
+    // The sign-up response is the same whether or not the email already has an account.
     emailAndPassword: {
       enabled: true,
+      requireEmailVerification: !isDevelopment,
+    },
+    emailVerification: {
+      autoSignInAfterVerification: true,
     },
     // Google sign-in is only enabled when both credentials are set. Callback:
-    // <BETTER_AUTH_URL>/api/auth/callback/google. Same-email accounts link only under Better
-    // Auth's defaults (Google-verified email AND a locally verified user).
+    // <BETTER_AUTH_URL>/api/auth/callback/google. Google links to an existing account with the
+    // same email only when that account's email is verified (Better Auth defaults). Password
+    // sign-ups are verified by code before they can sign in, so they link; an account that was
+    // never verified does not, and Google sign-in then fails with "account not linked".
     socialProviders:
       env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
         ? { google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } }
         : {},
-    // emailOTP also mounts password-reset, email-verification and change-email routes. Those flows
-    // are out of scope and would let anyone guess an unsent reset code, so they are turned off (404).
+    // emailOTP also mounts password-reset and change-email routes. Those flows are out of scope and
+    // would let anyone guess an unsent reset code, so they are turned off (404).
     disabledPaths: [...DISABLED_EMAIL_OTP_PATHS],
-    // Personal workspace on sign-up + active organization on every new session.
-    databaseHooks: personalWorkspaceHooks(db),
+    // Personal workspace + active organization for verified users only.
+    databaseHooks: personalWorkspaceHooks(db, { autoVerifyNewUsers: isDevelopment }),
     plugins: [
       // Sign in with a one-time code sent by email (8 digits, 5 min expiry, 3 attempts per code).
       emailOTP({
@@ -86,10 +97,12 @@ export function createAuth(env: Env, db: MeshDb) {
         expiresIn: 300,
         allowedAttempts: 3,
         storeOTP: "hashed",
+        // Sign-up email verification uses these codes too (POST /email-otp/verify-email).
+        overrideDefaultEmailVerification: true,
         async sendVerificationOTP({ email, otp, type }) {
-          // Other code types (email verification, password reset) are out of scope.
-          if (type !== "sign-in") return;
-          await sendSignInCode(env, email, otp);
+          // Password reset and change-email codes are out of scope (their routes are disabled).
+          if (type !== "sign-in" && type !== "email-verification") return;
+          await sendSignInCode(env, email, otp, type);
         },
       }),
       organization({

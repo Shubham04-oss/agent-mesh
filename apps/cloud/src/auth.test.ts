@@ -25,10 +25,14 @@ function authHandler() {
     );
 }
 
-const ENABLED_EMAIL_OTP_PATHS = ["/email-otp/send-verification-otp", "/sign-in/email-otp"];
+const ENABLED_EMAIL_OTP_PATHS = [
+  "/email-otp/send-verification-otp",
+  "/sign-in/email-otp",
+  "/email-otp/verify-email",
+];
 
 describe("email code routes", () => {
-  it("disables password reset (and every other non-sign-in emailOTP route) with 404", async () => {
+  it("disables password reset and change-email routes with 404", async () => {
     const post = authHandler();
     const res = await post("/email-otp/reset-password", {
       email: "victim@example.com",
@@ -48,7 +52,7 @@ describe("email code routes", () => {
     expect(res.status).not.toBe(404);
   });
 
-  it("leaves no emailOTP route enabled besides send-code and sign-in", () => {
+  it("leaves no emailOTP route enabled besides send-code, sign-in and verify-email", () => {
     const plugin = emailOTP({ sendVerificationOTP: async () => {} });
     // Endpoints without a path (createVerificationOTP, getVerificationOTP) are server-only, not HTTP routes.
     const mounted = Object.values(plugin.endpoints)
