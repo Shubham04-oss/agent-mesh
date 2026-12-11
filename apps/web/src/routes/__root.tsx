@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import {
   HeadContent,
   Outlet,
@@ -8,6 +8,7 @@ import {
 import appCss from "../styles/app.css?url";
 import { Toaster, TooltipProvider } from "../components/ui";
 import { AppArrival, WarpOverlay } from "../components/warp-overlay";
+import { useSettleGoogleSignIn } from "../lib/last-sign-in";
 
 export const Route = createRootRoute({
   head: () => ({
@@ -36,6 +37,9 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
+  useSettleGoogleSignIn();
+  // Marks the page interactive (browser tests wait for it before clicking).
+  useEffect(() => document.documentElement.setAttribute("data-hydrated", ""), []);
   return (
     <RootDocument>
       <Outlet />

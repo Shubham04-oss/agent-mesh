@@ -1,4 +1,5 @@
 import { forwardRef } from "react";
+import { EMAIL_CODE_LENGTH } from "@agent-mesh/shared/auth";
 import { OTPField } from "@base-ui/react/otp-field";
 import { cn } from "../../lib/cn";
 import { useFieldControl } from "./field";
@@ -14,14 +15,14 @@ export interface OtpInputProps {
 }
 
 /**
- * One-time code, one 56px box per digit, styled like the inputs (Base UI
+ * One-time code, one box per digit (56px tall), styled like the inputs (Base UI
  * OTPField). The first box takes the Field's label and id and carries
- * autocomplete="one-time-code"; the others are named "Digit n of 6". Paste,
+ * autocomplete="one-time-code"; the others are named "Digit n of 8". Paste,
  * email/SMS autofill and arrow keys come from Base UI. The ref points at the
  * first box, so callers can move focus into the code.
  */
 export const OtpInput = forwardRef<HTMLInputElement, OtpInputProps>(function OtpInput(
-  { value, onChange, onComplete, length = 6, disabled, describedBy },
+  { value, onChange, onComplete, length = EMAIL_CODE_LENGTH, disabled, describedBy },
   ref,
 ) {
   const control = useFieldControl();

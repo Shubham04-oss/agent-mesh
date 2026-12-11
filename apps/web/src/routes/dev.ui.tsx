@@ -88,7 +88,7 @@ function UiKitPage() {
           </Button>
         </div>
         <Divider>or with email</Divider>
-        <Field label="6-digit code">
+        <Field label="8-digit code">
           <OtpInput value={code} onChange={setCode} />
         </Field>
       </Section>

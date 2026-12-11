@@ -69,6 +69,11 @@ export interface FieldProps {
   invalid?: boolean;
   /** Bump to replay the shake and re-announce a repeated error. */
   errorKey?: number;
+  /**
+   * Point the control's aria-describedby at another element instead of this
+   * field's own message slot: e.g. the sibling field that shows a shared error.
+   */
+  describedBy?: string;
   /** Shake this field on error. Turn off when a surrounding <Shake> owns it. */
   shake?: boolean;
   id?: string;
@@ -83,7 +88,7 @@ export interface FieldProps {
  * announced even while focus is already in the field. The slot opens with a
  * grid-rows reveal (250ms) and the text fades in (280ms), so nothing jumps.
  */
-export function Field({ label, labelAside, help, error, errorAction, invalid, errorKey = 0, shake = true, id: idProp, className, style, children }: FieldProps) {
+export function Field({ label, labelAside, help, error, errorAction, invalid, describedBy, errorKey = 0, shake = true, id: idProp, className, style, children }: FieldProps) {
   const autoId = useId();
   const id = idProp ?? `field${autoId}`;
   const messageId = `${id}-message`;
@@ -102,7 +107,7 @@ export function Field({ label, labelAside, help, error, errorAction, invalid, er
   );
 
   return (
-    <FieldContext.Provider value={{ id, messageId, invalid: isInvalid }}>
+    <FieldContext.Provider value={{ id, messageId: describedBy ?? messageId, invalid: isInvalid }}>
       <div className={cn("flex flex-col", className)} style={style}>
         <div className="mb-2 flex min-h-[18px] items-baseline justify-between gap-3">
           <label htmlFor={id} className="text-[12.5px] leading-[18px] font-medium tracking-[0.01em] text-ink-secondary">

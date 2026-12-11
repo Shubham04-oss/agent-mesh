@@ -22,7 +22,27 @@ export interface AuthError {
   statusText?: string;
 }
 
-/** Plain-language copy for the errors these pages can hit. */
+/** The error a call reports when the network (not the server) failed. */
+export const NETWORK_ERROR: AuthError = { status: 0, code: "NETWORK_ERROR" };
+
+/**
+ * Runs a Better Auth client call and never throws: better-fetch throws on a
+ * network failure (offline, DNS, CORS), which would leave a busy button
+ * spinning forever. That case comes back as `NETWORK_ERROR` instead.
+ */
+export async function authCall<R>(call: () => Promise<R>): Promise<R | { data: null; error: AuthError }> {
+  try {
+    return await call();
+  } catch {
+    return { data: null, error: NETWORK_ERROR };
+  }
+}
+
+/**
+ * Plain-language copy for the errors these pages can hit. Sign-up never says
+ * whether an email already has an account: the server answers the same either
+ * way and the next step is always "check your email".
+ */
 export function describeAuthError(error: AuthError | null | undefined): string {
   if (!error) return "Something went wrong. Try again.";
   switch (error.code) {
@@ -30,9 +50,6 @@ export function describeAuthError(error: AuthError | null | undefined): string {
       return "That email and password don’t match.";
     case "INVALID_EMAIL":
       return "Enter a valid email address.";
-    case "USER_ALREADY_EXISTS":
-    case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
-      return "An account with this email already exists. Sign in instead.";
     case "PASSWORD_TOO_SHORT":
       return "Use at least 8 characters.";
     case "PASSWORD_TOO_LONG":
@@ -48,6 +65,7 @@ export function describeAuthError(error: AuthError | null | undefined): string {
   }
   if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
   if (error.status === 503) return "Email sign-in isn’t set up on this server yet.";
-  if (error.status >= 500 || error.status === 0) return "We couldn’t reach oryxa. Check your connection and try again.";
+  if (error.status === 0) return "We couldn’t reach oryxa. Check your connection, then try again.";
+  if (error.status >= 500) return "Something went wrong on our side. Try again in a moment.";
   return error.message ?? "Something went wrong. Try again.";
 }
