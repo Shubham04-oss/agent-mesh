@@ -228,6 +228,35 @@ authRoutes.post("/verify", (c) =>
   }),
 );
 
+// 11. Resend the sign-up code. The server decides what to resend from its pending cookie: a new
+//     email-verification code for a pending verification, otherwise a fresh Magic Auth code (which
+//     /verify accepts). Same answer in every case; counts against the per-email send cap.
+authRoutes.post("/verify/resend", (c) =>
+  handle(c, async () => {
+    const workos = requireWorkOS(c.env);
+    const { email } = await parse(c, EmailBody);
+    await limitIp(c, "send");
+    allowOrThrow(await (await emailLimiter(c, email)).trySend());
+    const pending = await unseal<Pending>(c.env.WORKOS_COOKIE_PASSWORD!, PENDING_PURPOSE, readCookie(c.req.raw, PENDING_COOKIE));
+    let next: Pending = { email, kind: "magic", token: "" };
+    if (pending?.email === email && pending.kind === "verification" && pending.token) {
+      const user = await findUser(workos, email);
+      if (user && !user.emailVerified) {
+        try {
+          await workos.userManagement.sendVerificationEmail({ userId: user.id });
+          next = pending;
+        } catch (err) {
+          const mapped = mapWorkOSError(err, "code");
+          if (mapped.code === "rate_limited") throw mapped;
+          console.error("verification resend failed", err);
+        }
+      }
+    }
+    if (next.kind === "magic") await sendMagicCode(workos, email);
+    return json(verifyEmailBody(email), [await pendingCookie(c, next)]);
+  }),
+);
+
 // 3. Password sign-in. Unverified accounts get a verification code ("verify_email").
 authRoutes.post("/sign-in/password", (c) =>
   handle(c, async (db) => {

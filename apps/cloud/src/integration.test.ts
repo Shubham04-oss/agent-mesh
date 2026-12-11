@@ -136,6 +136,13 @@ vi.mock("./auth/workos.js", () => {
         fake.users.get(p.userId)!.emailVerified = true;
         return authenticateUser(p.userId);
       },
+      async sendVerificationEmail({ userId }: { userId: string }) {
+        const u = fake.users.get(userId)!;
+        const code = code6();
+        for (const p of fake.pending.values()) if (p.userId === userId) p.code = code; // a new code replaces the old one
+        fake.outbox.push({ to: u.email, kind: "verification", code });
+        return { user: fakeUserJson(u) };
+      },
       async createMagicAuth({ email }: { email: string }) {
         const code = code6();
         fake.magic.set(email.toLowerCase(), code);
@@ -390,6 +397,38 @@ describe.skipIf(!DATABASE_URL)("WorkOS auth against Postgres", () => {
     const wrong = await new Client(env).post("/api/auth/sign-in/password", { email, password: "nope-nope-nope" });
     expect(wrong.status).toBe(401);
     expect((await jsonOf(wrong)).error.code).toBe("invalid_credentials");
+  });
+
+  it("resends the sign-up code from the server's pending state, the same answer in every case", async () => {
+    // Pending email verification: a new verification code replaces the old one.
+    const email = freshEmail("resend");
+    const client = new Client(env);
+    await client.post("/api/auth/sign-up", { email, password: "Correct-horse-1" });
+    const first = lastCode(email, "verification");
+    expect(await jsonOf(await client.post("/api/auth/verify/resend", { email }))).toEqual({ status: "verify_email", email });
+    const second = lastCode(email, "verification");
+    expect(second).not.toBe(first);
+    const verificationCookieLength = client.cookies.get("agent-mesh.pending")!.length;
+    expect((await client.post("/api/auth/verify", { email, code: first })).status).toBe(401);
+    expect(await jsonOf(await client.post("/api/auth/verify", { email, code: second }))).toMatchObject({ status: "signed_in" });
+
+    // No pending verification (another browser, or an existing account): a Magic Auth code,
+    // which /verify accepts. Same response and cookie size.
+    const elsewhere = new Client(env);
+    const res = await elsewhere.post("/api/auth/verify/resend", { email });
+    expect(await jsonOf(res)).toEqual({ status: "verify_email", email });
+    expect(elsewhere.cookies.get("agent-mesh.pending")!.length).toBe(verificationCookieLength);
+    expect(await jsonOf(await elsewhere.post("/api/auth/verify", { email, code: lastCode(email, "magic") }))).toMatchObject({ status: "signed_in" });
+
+    // Counts against the per-email send cap (sign-up + resends): the 6th send is refused.
+    const capped = freshEmail("resend-cap");
+    const c2 = new Client(env);
+    await c2.post("/api/auth/sign-up", { email: capped, password: "Correct-horse-1" });
+    for (let i = 0; i < 4; i++) expect((await c2.post("/api/auth/verify/resend", { email: capped })).status).toBe(200);
+    const blocked = await c2.post("/api/auth/verify/resend", { email: capped });
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await jsonOf(blocked)).error.code).toBe("rate_limited");
   });
 
   it("sign-up answers the same for a new and an existing email", async () => {
